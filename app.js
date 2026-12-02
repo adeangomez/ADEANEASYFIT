@@ -2059,9 +2059,13 @@ async function onSaveSession(e){
     // Solo se celebra si llevas al menos un mes registrando entrenamientos:
     // al principio casi cualquier sesión sería "récord" por falta de
     // historial, y perdería la gracia si saliera constantemente.
-    if(newRecords.length > 0 && eligibleForCelebration){
-      showRecordCelebration(newRecords);
-    }
+    // Primero la pantalla de "hoy has levantado…"; el récord, al cerrarla.
+    const showRecords = ()=>{
+      if(newRecords.length > 0 && eligibleForCelebration){
+        showRecordCelebration(newRecords);
+      }
+    };
+    showWeightEquivalent(session, showRecords);
   } finally {
     isSavingSession = false;
   }
@@ -2120,6 +2124,210 @@ function showRecordCelebration(records){
   overlay.addEventListener("click", (e)=>{ if(e.target === overlay) closeModal(overlay); });
   document.getElementById("recordCelebrationClose").addEventListener("click", ()=> closeModal(overlay));
   if(navigator.vibrate) navigator.vibrate([80,40,80,40,140]);
+}
+
+// =======================================================================
+// EQUIVALENCIA DEL PESO LEVANTADO ("hoy has levantado 2 elefantes")
+// =======================================================================
+// Al guardar el día se suma el peso total levantado (kg × reps de cada serie)
+// y se enseña a pantalla completa como algo material, para hacer captura y
+// compartirla. Se cierra deslizando hacia abajo (o con Escape).
+//
+// Pesos aproximados, redondeados para que las cuentas salgan "bonitas".
+// Para añadir un objeto: un dibujo en EQUIV_SVG (cabe en 160×90, centrado en
+// 0,0) y una línea aquí.
+const WEIGHT_EQUIVALENTS = [
+  { id:"gato",       kg:4,      one:"gato",            many:"gatos" },
+  { id:"perro",      kg:30,     one:"perro labrador",  many:"perros labradores" },
+  { id:"lavadora",   kg:70,     one:"lavadora",        many:"lavadoras" },
+  { id:"moto",       kg:200,    one:"moto",            many:"motos" },
+  { id:"piano",      kg:450,    one:"piano de cola",   many:"pianos de cola" },
+  { id:"caballo",    kg:550,    one:"caballo",         many:"caballos" },
+  { id:"coche",      kg:1300,   one:"coche",           many:"coches" },
+  { id:"hipopotamo", kg:1800,   one:"hipopótamo",      many:"hipopótamos" },
+  { id:"elefante",   kg:4000,   one:"elefante",        many:"elefantes" },
+  { id:"trex",       kg:8000,   one:"tiranosaurio",    many:"tiranosaurios" },
+  { id:"camion",     kg:12000,  one:"camión",          many:"camiones" },
+  { id:"avion",      kg:40000,  one:"avión",           many:"aviones" },
+  { id:"ballena",    kg:150000, one:"ballena azul",    many:"ballenas azules" }
+];
+
+const EQ_W = "#eef0f3", EQ_G = "#a4a8b1", EQ_D = "#0c0d10";
+const EQUIV_SVG = {
+  gato: `<ellipse cx="6" cy="16" rx="38" ry="22" fill="${EQ_G}"/><circle cx="-34" cy="-6" r="20" fill="${EQ_G}"/>
+    <path d="M-50 -18 L-50 -40 L-36 -24 Z M-30 -24 L-18 -40 L-18 -18 Z" fill="${EQ_G}"/>
+    <path d="M42 8 Q72 -10 60 -38" stroke="${EQ_G}" stroke-width="8" fill="none" stroke-linecap="round"/>
+    <circle cx="-41" cy="-8" r="3" fill="${EQ_D}"/><circle cx="-27" cy="-8" r="3" fill="${EQ_D}"/>
+    <rect x="-26" y="30" width="10" height="16" rx="4" fill="${EQ_G}"/><rect x="22" y="30" width="10" height="16" rx="4" fill="${EQ_G}"/>`,
+  perro: `<rect x="-40" y="-6" width="84" height="36" rx="18" fill="#d9a441"/><circle cx="-46" cy="-14" r="20" fill="#d9a441"/>
+    <ellipse cx="-58" cy="-6" rx="7" ry="14" fill="#b4842c"/><ellipse cx="-62" cy="-10" rx="10" ry="7" fill="#d9a441"/>
+    <circle cx="-48" cy="-18" r="3" fill="${EQ_D}"/><circle cx="-68" cy="-10" r="3.5" fill="${EQ_D}"/>
+    <path d="M44 0 Q64 -12 60 -28" stroke="#d9a441" stroke-width="8" fill="none" stroke-linecap="round"/>
+    <rect x="-34" y="24" width="11" height="22" rx="4" fill="#d9a441"/><rect x="26" y="24" width="11" height="22" rx="4" fill="#d9a441"/>`,
+  lavadora: `<rect x="-40" y="-44" width="80" height="88" rx="8" fill="${EQ_W}"/><rect x="-40" y="-44" width="80" height="16" rx="6" fill="${EQ_G}"/>
+    <circle cx="-26" cy="-36" r="3.5" fill="${EQ_D}"/><rect x="0" y="-39" width="28" height="6" rx="3" fill="${EQ_D}"/>
+    <circle cx="0" cy="10" r="25" fill="${EQ_G}"/><circle cx="0" cy="10" r="18" fill="#5b8fd6"/>
+    <path d="M-12 14 Q0 4 12 14" stroke="${EQ_W}" stroke-width="3" fill="none"/>`,
+  moto: `<circle cx="-50" cy="22" r="22" fill="none" stroke="${EQ_W}" stroke-width="8"/><circle cx="52" cy="22" r="22" fill="none" stroke="${EQ_W}" stroke-width="8"/>
+    <path d="M-50 22 L-14 -6 L30 -6 L52 22" stroke="${EQ_G}" stroke-width="7" fill="none" stroke-linejoin="round"/>
+    <path d="M-24 -10 Q0 -32 30 -14 L28 -4 L-20 -4 Z" fill="#f2504f"/><rect x="-6" y="-24" width="30" height="8" rx="4" fill="${EQ_D}"/>
+    <path d="M30 -6 L40 -34 L52 -36" stroke="${EQ_G}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+  piano: `<path d="M-70 -20 L40 -20 Q76 -20 76 8 Q76 26 52 26 L-70 26 Z" fill="#1d1f25" stroke="${EQ_W}" stroke-width="4"/>
+    <path d="M-70 -20 L-30 -44 L36 -44 L40 -20" fill="#2b2d34" stroke="${EQ_W}" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="-70" y="14" width="70" height="12" fill="${EQ_W}"/>
+    ${[...Array(7)].map((_, i)=>`<rect x="${-66 + i*10}" y="14" width="5" height="7" fill="${EQ_D}"/>`).join("")}
+    <rect x="-64" y="26" width="7" height="22" fill="${EQ_W}"/><rect x="50" y="26" width="7" height="22" fill="${EQ_W}"/>`,
+  caballo: `<ellipse cx="6" cy="6" rx="48" ry="22" fill="#9c6b3f"/>
+    <path d="M-30 -4 L-50 -40 L-62 -38 L-74 -20 L-62 -14 L-48 -22 L-34 10 Z" fill="#9c6b3f"/>
+    <path d="M-50 -40 L-38 -10" stroke="#3a2617" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="-58" cy="-30" r="2.5" fill="${EQ_D}"/>
+    <path d="M52 0 Q74 8 68 34" stroke="#3a2617" stroke-width="7" fill="none" stroke-linecap="round"/>
+    ${[-30,-16,26,40].map(x=>`<rect x="${x}" y="20" width="8" height="28" rx="3" fill="#9c6b3f"/>`).join("")}`,
+  coche: `<path d="M-74 18 L-74 -2 Q-70 -10 -56 -12 L-36 -36 L30 -36 L54 -12 Q74 -10 76 0 L76 18 Z" fill="#5b8fd6"/>
+    <path d="M-30 -30 L-6 -30 L-6 -12 L-46 -12 Z M2 -30 L26 -30 L44 -12 L2 -12 Z" fill="${EQ_W}"/>
+    <circle cx="-42" cy="20" r="15" fill="${EQ_D}" stroke="${EQ_G}" stroke-width="5"/><circle cx="44" cy="20" r="15" fill="${EQ_D}" stroke="${EQ_G}" stroke-width="5"/>
+    <rect x="66" y="-4" width="10" height="6" rx="2" fill="#d9a441"/>`,
+  hipopotamo: `<ellipse cx="12" cy="6" rx="56" ry="30" fill="#8b93a1"/><ellipse cx="-46" cy="-4" rx="30" ry="22" fill="#8b93a1"/>
+    <ellipse cx="-62" cy="4" rx="16" ry="14" fill="#a4a8b1"/><circle cx="-66" cy="0" r="2.5" fill="${EQ_D}"/><circle cx="-58" cy="0" r="2.5" fill="${EQ_D}"/>
+    <circle cx="-44" cy="-22" r="4" fill="${EQ_D}"/><circle cx="-34" cy="-28" r="6" fill="#8b93a1"/>
+    ${[-20,0,36,54].map(x=>`<rect x="${x}" y="24" width="13" height="20" rx="5" fill="#8b93a1"/>`).join("")}`,
+  elefante: `<ellipse cx="14" cy="0" rx="52" ry="32" fill="#8b93a1"/><circle cx="-42" cy="-10" r="24" fill="#8b93a1"/>
+    <path d="M-60 -2 Q-74 26 -62 44" stroke="#8b93a1" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <ellipse cx="-30" cy="-6" rx="17" ry="22" fill="#a4a8b1"/><circle cx="-50" cy="-16" r="3" fill="${EQ_D}"/>
+    <path d="M-54 6 Q-46 16 -40 10" stroke="${EQ_W}" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M66 -6 Q76 4 72 16" stroke="#8b93a1" stroke-width="4" fill="none" stroke-linecap="round"/>
+    ${[-20,0,34,52].map(x=>`<rect x="${x}" y="22" width="14" height="24" rx="5" fill="#8b93a1"/>`).join("")}`,
+  trex: `<path d="M-24 -6 Q10 -26 40 -8 Q66 6 84 26 Q54 20 36 18 Q10 30 -16 18 Q-30 10 -24 -6 Z" fill="#34c579"/>
+    <path d="M-20 -2 Q-30 -20 -38 -30 L-64 -32 Q-76 -32 -76 -22 L-76 -12 Q-74 -6 -64 -6 L-44 -6 Q-34 4 -28 12 Z" fill="#34c579"/>
+    <path d="M-76 -16 L-50 -16" stroke="${EQ_D}" stroke-width="2.5" stroke-linecap="round"/>
+    ${[-70,-64,-58].map(x=>`<path d="M${x} -16 l2 4 l2 -4" fill="${EQ_W}"/>`).join("")}
+    <circle cx="-56" cy="-26" r="3" fill="${EQ_D}"/>
+    <path d="M-14 8 L-24 16 M-24 16 L-28 14" stroke="#1f8a50" stroke-width="4" stroke-linecap="round" fill="none"/>
+    <path d="M4 16 L0 46 M30 14 L36 46" stroke="#34c579" stroke-width="12" stroke-linecap="round"/>
+    <path d="M10 -14 L14 -20 L18 -14 M26 -12 L30 -18 L34 -10" fill="#1f8a50"/>`,
+  camion: `<rect x="-76" y="-36" width="100" height="56" rx="4" fill="${EQ_W}"/><path d="M28 -22 L56 -22 L74 0 L74 20 L28 20 Z" fill="#ff5a2e"/>
+    <path d="M36 -16 L54 -16 L66 -2 L36 -2 Z" fill="#9fc3ea"/><rect x="-76" y="-36" width="100" height="10" fill="${EQ_G}"/>
+    ${[-56,-30,50].map(x=>`<circle cx="${x}" cy="24" r="12" fill="${EQ_D}" stroke="${EQ_G}" stroke-width="4"/>`).join("")}`,
+  avion: `<path d="M-78 0 Q-78 -12 -60 -12 L60 -12 Q80 -12 82 0 Q80 12 60 12 L-60 12 Q-78 12 -78 0 Z" fill="${EQ_W}"/>
+    <path d="M-10 -8 L-36 -46 L-22 -46 L18 -8 Z M-10 8 L-36 46 L-22 46 L18 8 Z" fill="${EQ_G}"/>
+    <path d="M-62 -10 L-78 -36 L-68 -36 L-48 -10 Z" fill="#ff5a2e"/>
+    ${[...Array(8)].map((_, i)=>`<circle cx="${-40 + i*12}" cy="-3" r="3" fill="#5b8fd6"/>`).join("")}
+    <path d="M70 -6 Q78 -4 80 0" stroke="#5b8fd6" stroke-width="4" fill="none"/>`,
+  ballena: `<path d="M-60 6 Q-60 -34 0 -34 Q50 -34 56 -4 Q64 -14 80 -26 Q74 -2 82 18 Q64 6 54 12 Q36 34 -10 34 Q-60 34 -60 6 Z" fill="#5b8fd6"/>
+    <path d="M-56 14 Q-10 30 44 12" stroke="#9fc3ea" stroke-width="5" fill="none"/>
+    <circle cx="-38" cy="-4" r="4" fill="${EQ_D}"/><path d="M-24 -34 Q-28 -50 -36 -54 M-24 -34 Q-20 -50 -12 -54" stroke="#9fc3ea" stroke-width="4" fill="none" stroke-linecap="round"/>`
+};
+
+// Dibujo completo: el objeto en alto y una persona levantándolo.
+function equivalenceIllustration(id){
+  const obj = EQUIV_SVG[id] || "";
+  return `<svg class="eq-illus" viewBox="0 0 240 300" role="img" aria-hidden="true">
+    <ellipse cx="120" cy="288" rx="74" ry="8" fill="rgba(255,255,255,0.06)"/>
+    <g transform="translate(120 78)">${obj}</g>
+    <g stroke="var(--iron)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M95 126 L84 160 L104 176"/><path d="M145 126 L156 160 L136 176"/>
+      <path d="M120 176 L120 222"/>
+      <path d="M120 222 L92 248 L88 282"/><path d="M120 222 L148 248 L152 282"/>
+      <path d="M104 176 L136 176"/>
+    </g>
+    <g stroke="var(--iron)" stroke-width="12" stroke-linecap="round" fill="none">
+      <path d="M100 178 L86 150 L96 124"/><path d="M140 178 L154 150 L144 124"/>
+    </g>
+    <circle cx="120" cy="156" r="15" fill="var(--iron)"/>
+    <path d="M110 157 Q120 166 130 157" stroke="${EQ_D}" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <circle cx="114" cy="152" r="2" fill="${EQ_D}"/><circle cx="126" cy="152" r="2" fill="${EQ_D}"/>
+  </svg>`;
+}
+
+// Peso total del día: suma de kg × repeticiones de todas las series.
+function sessionTotalKg(session){
+  return (session.exercises || []).reduce((sum, ex)=> sum + exerciseVolume(ex.sets || []), 0);
+}
+
+// Elige el objeto: entre los que salen de 1,5 a 25 unidades, uno al azar
+// (así no sale siempre lo mismo); si ninguno encaja, el más grande que quepa.
+function pickWeightEquivalent(totalKg, rnd = Math.random){
+  const fits = WEIGHT_EQUIVALENTS.filter(e => totalKg / e.kg >= 1.5 && totalKg / e.kg <= 25);
+  if(fits.length) return fits[Math.floor(rnd() * fits.length)];
+  const below = WEIGHT_EQUIVALENTS.filter(e => totalKg >= e.kg);
+  return below.length ? below[below.length - 1] : WEIGHT_EQUIVALENTS[0];
+}
+
+// "1,5" o "12": con un decimal por debajo de 10, entero a partir de ahí.
+function formatEquivalentCount(n){
+  if(n >= 9.95) return String(Math.round(n));
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : String(r).replace(".", ",");
+}
+
+function formatKgThousands(kg){
+  return String(Math.round(kg)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function showWeightEquivalent(session, onClose){
+  const total = sessionTotalKg(session);
+  if(!(total > 0)){ if(onClose) onClose(); return; }
+  const eq = pickWeightEquivalent(total);
+  const count = total / eq.kg;
+  const countTxt = formatEquivalentCount(count);
+  const name = countTxt === "1" ? eq.one : eq.many;
+  const exCount = (session.exercises || []).filter(ex => exerciseVolume(ex.sets || []) > 0).length;
+  const fechaLarga = new Date(session.date).toLocaleDateString("es-ES", { weekday:"long", day:"numeric", month:"long" });
+  const fecha = fechaLarga.charAt(0).toUpperCase() + fechaLarga.slice(1);
+
+  const overlay = document.createElement("div");
+  overlay.className = "eq-screen";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", `Hoy has levantado ${countTxt} ${name}`);
+  overlay.innerHTML = `
+    <div class="eq-inner">
+      <div class="eq-date">${escHtml(fecha)}</div>
+      <div class="eq-kicker">Hoy has levantado</div>
+      <div class="eq-big display"><span class="eq-num">${escHtml(countTxt)}</span> ${escHtml(name)}</div>
+      ${equivalenceIllustration(eq.id)}
+      <div class="eq-total mono">${escHtml(formatKgThousands(total))} kg en total${exCount ? ` · ${exCount} ejercicio${exCount === 1 ? "" : "s"}` : ""}</div>
+      <div class="eq-brand display">ADEAN<span>EASYFIT</span></div>
+    </div>
+    <div class="eq-hint">Desliza hacia abajo para cerrar</div>`;
+  document.body.appendChild(overlay);
+  document.body.classList.add("eq-open");
+  if(navigator.vibrate) navigator.vibrate([60, 40, 120]);
+  // La pista se va sola para que la captura salga limpia.
+  setTimeout(()=> overlay.classList.add("eq-hint-off"), 2800);
+
+  let startY = null, dy = 0, startT = 0, closed = false;
+  function close(){
+    if(closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKey);
+    overlay.style.transition = "transform 0.25s ease, opacity 0.25s ease";
+    overlay.style.transform = "translateY(100%)";
+    overlay.style.opacity = "0";
+    setTimeout(()=>{ overlay.remove(); document.body.classList.remove("eq-open"); if(onClose) onClose(); }, 250);
+  }
+  function onKey(e){ if(e.key === "Escape") close(); }
+  document.addEventListener("keydown", onKey);
+  overlay.addEventListener("pointerdown", (e)=>{
+    startY = e.clientY; dy = 0; startT = Date.now();
+    overlay.style.transition = "none";
+    try{ overlay.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  overlay.addEventListener("pointermove", (e)=>{
+    if(startY === null) return;
+    dy = Math.max(0, e.clientY - startY);
+    overlay.style.transform = `translateY(${dy}px)`;
+    overlay.style.opacity = String(Math.max(0.35, 1 - dy / 600));
+  });
+  function end(){
+    if(startY === null) return;
+    const fast = dy > 40 && (dy / Math.max(1, Date.now() - startT)) > 0.6;
+    startY = null;
+    if(dy > 110 || fast){ close(); return; }
+    overlay.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+    overlay.style.transform = ""; overlay.style.opacity = "";
+  }
+  overlay.addEventListener("pointerup", end);
+  overlay.addEventListener("pointercancel", end);
 }
 
 // =======================================================================
