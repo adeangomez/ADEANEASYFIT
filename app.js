@@ -2059,9 +2059,13 @@ async function onSaveSession(e){
     // Solo se celebra si llevas al menos un mes registrando entrenamientos:
     // al principio casi cualquier sesión sería "récord" por falta de
     // historial, y perdería la gracia si saliera constantemente.
-    if(newRecords.length > 0 && eligibleForCelebration){
-      showRecordCelebration(newRecords);
-    }
+    // Primero la pantalla de "hoy has levantado…"; el récord, al cerrarla.
+    const showRecords = ()=>{
+      if(newRecords.length > 0 && eligibleForCelebration){
+        showRecordCelebration(newRecords);
+      }
+    };
+    showWeightEquivalent(session, showRecords);
   } finally {
     isSavingSession = false;
   }
@@ -2120,6 +2124,390 @@ function showRecordCelebration(records){
   overlay.addEventListener("click", (e)=>{ if(e.target === overlay) closeModal(overlay); });
   document.getElementById("recordCelebrationClose").addEventListener("click", ()=> closeModal(overlay));
   if(navigator.vibrate) navigator.vibrate([80,40,80,40,140]);
+}
+
+// =======================================================================
+// EQUIVALENCIA DEL PESO LEVANTADO ("hoy has levantado 2 elefantes")
+// =======================================================================
+// Al guardar el día se suma el peso total levantado (kg × reps de cada serie)
+// y se enseña a pantalla completa como algo material encima de una báscula,
+// para hacer captura y compartirla. Se cierra deslizando hacia abajo (o con Escape).
+//
+// Pesos aproximados, redondeados para que las cuentas salgan "bonitas".
+// Para añadir un objeto: un dibujo en EQUIV_SVG (cabe en 160×90, centrado en
+// 0,0, con la base hacia y=46) y una línea aquí.
+const WEIGHT_EQUIVALENTS = [
+  { id:"gato",       kg:4,      one:"gato",            many:"gatos" },
+  { id:"perro",      kg:30,     one:"perro labrador",  many:"perros labradores" },
+  { id:"lavadora",   kg:70,     one:"lavadora",        many:"lavadoras" },
+  { id:"moto",       kg:200,    one:"moto",            many:"motos" },
+  { id:"piano",      kg:450,    one:"piano de cola",   many:"pianos de cola" },
+  { id:"caballo",    kg:550,    one:"caballo",         many:"caballos" },
+  { id:"coche",      kg:1300,   one:"coche",           many:"coches" },
+  { id:"hipopotamo", kg:1800,   one:"hipopótamo",      many:"hipopótamos" },
+  { id:"elefante",   kg:4000,   one:"elefante",        many:"elefantes" },
+  { id:"trex",       kg:8000,   one:"tiranosaurio",    many:"tiranosaurios" },
+  { id:"camion",     kg:12000,  one:"camión",          many:"camiones" },
+  { id:"avion",      kg:40000,  one:"avión",           many:"aviones" },
+  { id:"ballena",    kg:150000, one:"ballena azul",    many:"ballenas azules" }
+];
+
+// Dibujos medio caricatura, medio realistas: contorno oscuro, degradados
+// para el volumen y brillos. Cada uno cabe en 160×92, centrado en 0,0, con
+// la base en y=46 (donde apoya en la báscula). Los degradados llevan el id
+// del objeto delante para no chocar entre sí.
+const EQ_OL = "#16171b";               // contorno
+const eqLg = (id, stops, x2 = 0, y2 = 1) =>
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("")}</linearGradient>`;
+const eqRg = (id, stops, cx = 0.35, cy = 0.3) =>
+  `<radialGradient id="${id}" cx="${cx}" cy="${cy}" r="0.8">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("")}</radialGradient>`;
+const eqOut = `stroke="${EQ_OL}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"`;
+
+const EQUIV_SVG = {
+  gato: `<defs>${eqRg("gatoB", [[0, "#c9ccd2"], [0.6, "#8e939c"], [1, "#5f646d"]])}${eqRg("gatoH", [[0, "#d6d8dd"], [0.7, "#959aa3"], [1, "#666b74"]])}</defs>
+    <path d="M30 40 Q62 44 62 20 Q62 -2 46 -10" fill="none" stroke="${EQ_OL}" stroke-width="11" stroke-linecap="round"/>
+    <path d="M30 40 Q62 44 62 20 Q62 -2 46 -10" fill="none" stroke="#8e939c" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M-30 44 Q-40 10 -20 -8 Q2 -24 26 -6 Q44 10 38 44 Z" fill="url(#gatoB)" ${eqOut}/>
+    <path d="M-8 -14 Q-4 -2 -10 6 M6 -14 Q8 -2 4 8 M20 -6 Q20 6 16 14" stroke="#5f646d" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <path d="M-22 44 Q-24 30 -14 24 Q-4 30 -6 44 Z" fill="#b9bcc3" ${eqOut}/>
+    <path d="M-40 -24 L-44 -50 L-26 -36 Z" fill="url(#gatoH)" ${eqOut}/><path d="M-40 -28 L-42 -44 L-31 -36 Z" fill="#e8a3a8"/>
+    <path d="M-12 -36 L-2 -52 L2 -28 Z" fill="url(#gatoH)" ${eqOut}/><path d="M-7 -36 L-2 -46 L0 -32 Z" fill="#e8a3a8"/>
+    <ellipse cx="-22" cy="-20" rx="25" ry="21" fill="url(#gatoH)" ${eqOut}/>
+    <path d="M-38 -26 Q-30 -30 -26 -24 M-16 -28 Q-10 -30 -6 -24" stroke="#5f646d" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <ellipse cx="-31" cy="-20" rx="5" ry="5.5" fill="#9ccf6a" stroke="${EQ_OL}" stroke-width="1.5"/><ellipse cx="-31" cy="-20" rx="1.6" ry="4.4" fill="${EQ_OL}"/>
+    <ellipse cx="-13" cy="-20" rx="5" ry="5.5" fill="#9ccf6a" stroke="${EQ_OL}" stroke-width="1.5"/><ellipse cx="-13" cy="-20" rx="1.6" ry="4.4" fill="${EQ_OL}"/>
+    <circle cx="-30" cy="-22" r="1.3" fill="#fff"/><circle cx="-12" cy="-22" r="1.3" fill="#fff"/>
+    <ellipse cx="-22" cy="-8" rx="9" ry="6" fill="#dfe1e5"/>
+    <path d="M-25 -12 L-19 -12 L-22 -8 Z" fill="#d97b86" stroke="${EQ_OL}" stroke-width="1.2"/>
+    <path d="M-22 -8 Q-22 -4 -26 -3 M-22 -8 Q-22 -4 -18 -3" stroke="${EQ_OL}" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+    <path d="M-34 -9 L-52 -12 M-34 -6 L-52 -4 M-10 -9 L8 -12 M-10 -6 L8 -4" stroke="#eef0f3" stroke-width="1" opacity="0.8"/>`,
+
+  perro: `<defs>${eqLg("perB", [[0, "#f5d690"], [0.5, "#dcaa4c"], [1, "#a8772a"]])}${eqLg("perF", [[0, "#b98636"], [1, "#7c5620"]])}${eqRg("perH", [[0, "#f7dc9c"], [0.6, "#dcaa4c"], [1, "#a8772a"]], 0.4, 0.3)}</defs>
+    <path d="M42 -10 Q60 -8 66 6 Q68 14 62 16 Q58 4 42 2 Z" fill="url(#perB)" ${eqOut}/>
+    <path d="M24 8 Q34 14 32 26 L34 40 L28 42 L24 26 Q22 18 16 12 Z" fill="url(#perF)" ${eqOut}/>
+    <path d="M-22 10 L-24 40 L-17 42 L-14 12 Z" fill="url(#perF)" ${eqOut}/>
+    <path d="M-36 -2 Q-40 -20 -22 -22 Q4 -26 30 -20 Q48 -16 46 0 Q44 14 28 14 Q0 18 -22 14 Q-36 12 -36 -2 Z" fill="url(#perB)" ${eqOut}/>
+    <path d="M-16 -18 Q8 -22 34 -16" stroke="#fbe7b8" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.75"/>
+    <path d="M-28 6 Q-20 14 -6 14" stroke="#a8772a" stroke-width="2" fill="none" opacity="0.6"/>
+    <path d="M30 6 Q42 12 40 24 L42 40 L35 43 L32 26 Q30 18 22 12 Z" fill="url(#perB)" ${eqOut}/>
+    <path d="M-32 6 L-34 40 L-26 43 L-24 10 Z" fill="url(#perB)" ${eqOut}/>
+    ${[[-34, 43], [-24, 42], [35, 43], [28, 42]].map(([x, y]) => `<path d="M${x - 1} ${y} q4 -4 9 0 Z" fill="#a8772a" stroke="${EQ_OL}" stroke-width="1.4"/>`).join("")}
+    <path d="M-34 -6 Q-42 -20 -40 -32 L-24 -36 Q-18 -22 -18 -14 Z" fill="url(#perB)" ${eqOut}/>
+    <path d="M-30 -46 Q-44 -52 -52 -44 L-64 -42 Q-74 -40 -74 -33 Q-74 -26 -66 -26 L-50 -26 Q-36 -24 -28 -32 Z" fill="url(#perH)" ${eqOut}/>
+    <path d="M-52 -44 Q-56 -40 -54 -34" stroke="#a8772a" stroke-width="1.5" fill="none"/>
+    <ellipse cx="-72" cy="-36" rx="4.6" ry="3.6" fill="${EQ_OL}"/><ellipse cx="-73" cy="-37.4" rx="1.6" ry="1" fill="#6b6f78"/>
+    <path d="M-70 -27 Q-62 -22 -54 -27" stroke="${EQ_OL}" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <circle cx="-48" cy="-41" r="3" fill="#3a2414" stroke="${EQ_OL}" stroke-width="1"/><circle cx="-48.8" cy="-41.8" r="1" fill="#fff"/>
+    <path d="M-53 -46 Q-48 -48 -44 -45" stroke="#8a5f22" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <path d="M-36 -48 Q-24 -48 -24 -36 Q-24 -24 -30 -20 Q-38 -28 -36 -48 Z" fill="#b4842c" ${eqOut}/>
+    <path d="M-38 -26 Q-30 -20 -22 -24" stroke="#c0392b" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+    <circle cx="-28" cy="-20" r="2.6" fill="#ffd36b" stroke="${EQ_OL}" stroke-width="1"/>`,
+
+  lavadora: `<defs>${eqLg("lavB", [[0, "#ffffff"], [0.7, "#e3e6ea"], [1, "#b9bec6"]], 1, 0)}${eqRg("lavC", [[0, "#9fd0ff"], [0.6, "#4f8fdd"], [1, "#2a5ea8"]], 0.4, 0.35)}${eqLg("lavR", [[0, "#f4f6f8"], [0.5, "#9aa1ab"], [1, "#e6e9ed"]])}</defs>
+    <rect x="-40" y="-46" width="80" height="88" rx="9" fill="url(#lavB)" ${eqOut}/>
+    <rect x="-40" y="-46" width="80" height="18" rx="9" fill="#d3d7dd" ${eqOut}/>
+    <rect x="-34" y="-42" width="22" height="10" rx="2" fill="#1f2a33"/><text x="-23" y="-34" text-anchor="middle" font-size="7" font-family="monospace" fill="#5ee38f">1:20</text>
+    <circle cx="16" cy="-37" r="6" fill="#eef0f3" stroke="${EQ_OL}" stroke-width="1.8"/><path d="M16 -41 L16 -37" stroke="${EQ_OL}" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="30" cy="-37" r="2.6" fill="#ff5a2e"/>
+    <circle cx="0" cy="8" r="27" fill="url(#lavR)" ${eqOut}/>
+    <circle cx="0" cy="8" r="20" fill="url(#lavC)" stroke="${EQ_OL}" stroke-width="1.6"/>
+    <path d="M-17 14 Q-8 6 0 12 Q8 18 17 10 L17 18 Q8 28 -8 26 Q-16 22 -17 14 Z" fill="#e85c74" opacity="0.85"/>
+    <path d="M-12 -2 Q-4 -10 8 -6" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.8"/>
+    <rect x="-34" y="42" width="10" height="4" rx="1.5" fill="${EQ_OL}"/><rect x="24" y="42" width="10" height="4" rx="1.5" fill="${EQ_OL}"/>`,
+
+  moto: `<defs>${eqLg("motR", [[0, "#ff8a6e"], [0.45, "#e2372a"], [1, "#8f1a13"]])}${eqLg("motC", [[0, "#ffffff"], [0.5, "#9aa1ab"], [1, "#e6e9ed"]])}${eqLg("motE", [[0, "#6b707a"], [1, "#2c2e34"]])}</defs>
+    ${[-50, 50].map(x => `<circle cx="${x}" cy="22" r="23" fill="#2a2c32" ${eqOut}/><circle cx="${x}" cy="22" r="20" fill="none" stroke="#565a63" stroke-width="2" stroke-dasharray="3 3"/><circle cx="${x}" cy="22" r="16" fill="#3a3d45"/>
+      <circle cx="${x}" cy="22" r="13" fill="none" stroke="url(#motC)" stroke-width="2.5"/>
+      ${[0, 72, 144, 216, 288].map(a => `<path d="M${x} 22 L${(x + 12 * Math.cos(a * Math.PI / 180)).toFixed(1)} ${(22 + 12 * Math.sin(a * Math.PI / 180)).toFixed(1)}" stroke="#b5bcc6" stroke-width="3" stroke-linecap="round"/>`).join("")}
+      <circle cx="${x}" cy="22" r="5" fill="url(#motC)" stroke="${EQ_OL}" stroke-width="1.2"/>`).join("")}
+    <path d="M40 -10 Q54 -14 64 4" fill="none" stroke="#e2372a" stroke-width="5" stroke-linecap="round"/>
+    <path d="M-50 22 L-12 12" stroke="${EQ_OL}" stroke-width="8" stroke-linecap="round"/><path d="M-50 22 L-12 12" stroke="#3a3c43" stroke-width="4" stroke-linecap="round"/>
+    <path d="M-24 -10 L20 -12 L30 -26 M-4 -10 L10 14" stroke="#3a3c43" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <rect x="-14" y="-6" width="30" height="24" rx="4" fill="url(#motE)" ${eqOut}/>
+    ${[0, 6, 12].map(d => `<path d="M-10 ${-1 + d} h22" stroke="#9aa1ab" stroke-width="1.6"/>`).join("")}
+    <circle cx="10" cy="14" r="5" fill="url(#motC)" stroke="${EQ_OL}" stroke-width="1.2"/>
+    <path d="M14 14 Q-4 30 -36 22 L-46 14" fill="none" stroke="url(#motC)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M-36 22 L-56 8 L-52 2 L-30 14 Z" fill="url(#motC)" ${eqOut}/>
+    <path d="M-60 -16 L-40 -14 L-32 -8 L-56 -6 Z" fill="url(#motR)" ${eqOut}/>
+    <path d="M-44 -14 Q-28 -20 -10 -18 L-8 -10 L-38 -8 Z" fill="#202227" ${eqOut}/>
+    <path d="M-12 -18 Q0 -36 24 -30 Q36 -26 34 -16 Q22 -8 -8 -10 Z" fill="url(#motR)" ${eqOut}/>
+    <path d="M-2 -26 Q12 -32 26 -28" stroke="#ffc2b3" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.85"/>
+    <path d="M32 -30 L50 22" stroke="url(#motC)" stroke-width="6" stroke-linecap="round"/><path d="M32 -30 L50 22" stroke="${EQ_OL}" stroke-width="1" fill="none"/>
+    <path d="M24 -36 L36 -34 L42 -40" stroke="${EQ_OL}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <circle cx="42" cy="-24" r="7" fill="#fff4c8" stroke="url(#motC)" stroke-width="3"/><circle cx="42" cy="-24" r="7" fill="none" stroke="${EQ_OL}" stroke-width="1"/>
+    <circle cx="40" cy="-26" r="2" fill="#ffffff"/>`,
+
+  piano: `<defs>${eqLg("piaB", [[0, "#3a3d46"], [0.45, "#15161a"], [1, "#050506"]])}${eqLg("piaL", [[0, "#4a4e58"], [1, "#111216"]], 1, 0)}</defs>
+    <path d="M-72 -18 L-30 -52 L34 -48 L40 -20 Z" fill="url(#piaL)" ${eqOut}/>
+    <path d="M-28 -46 L30 -43" stroke="#7d8390" stroke-width="2" opacity="0.7"/>
+    <path d="M10 -20 L22 -46" stroke="#c9a24a" stroke-width="2.5"/>
+    <path d="M-72 -20 L38 -20 Q78 -20 78 4 Q78 24 52 24 L-72 24 Z" fill="url(#piaB)" ${eqOut}/>
+    <path d="M-64 -14 L34 -14 Q66 -14 70 2" stroke="#6b707c" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.8"/>
+    <rect x="-74" y="8" width="62" height="12" rx="1.5" fill="#f6f6f2" ${eqOut}/>
+    ${[...Array(9)].map((_, i) => `<rect x="${-71 + i * 6.6}" y="8" width="3.6" height="7" fill="${EQ_OL}"/>`).join("")}
+    <path d="M-66 24 L-64 42 M54 24 L56 42 M-8 24 L-6 40" stroke="url(#piaB)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M-66 24 L-64 42 M54 24 L56 42 M-8 24 L-6 40" stroke="${EQ_OL}" stroke-width="1" fill="none"/>
+    ${[-64, 56, -6].map(x => `<circle cx="${x}" cy="${x === -6 ? 42 : 44}" r="3" fill="#c9a24a" stroke="${EQ_OL}" stroke-width="1"/>`).join("")}
+    <path d="M-30 24 L-30 36 L-22 36 L-22 24" fill="#1d1f24" stroke="${EQ_OL}" stroke-width="1.5"/><rect x="-31" y="36" width="10" height="3" fill="#c9a24a"/>`,
+
+  caballo: `<defs>${eqLg("cabB", [[0, "#d39a63"], [0.5, "#9c6136"], [1, "#5e371b"]])}${eqLg("cabF", [[0, "#7f4b27"], [1, "#4a2b14"]])}</defs>
+    <path d="M42 -16 Q60 -14 62 6 Q62 24 54 38 Q50 22 44 12 Q42 0 38 -8 Z" fill="#2a1a0f" ${eqOut}/>
+    <path d="M28 6 Q36 16 32 24 L34 40 L28 41 L26 26 Q26 16 20 10 Z" fill="url(#cabF)" ${eqOut}/>
+    <path d="M-22 8 L-20 24 L-22 40 L-16 41 L-14 24 L-14 8 Z" fill="url(#cabF)" ${eqOut}/>
+    <path d="M-30 -6 Q-32 -22 -12 -24 Q12 -28 30 -22 Q46 -18 46 -4 Q46 12 32 14 Q8 18 -14 14 Q-30 10 -30 -6 Z" fill="url(#cabB)" ${eqOut}/>
+    <path d="M-10 -20 Q12 -25 36 -18" stroke="#ecc195" stroke-width="3.5" fill="none" stroke-linecap="round" opacity="0.75"/>
+    <path d="M36 4 Q46 14 42 24 L44 40 L37 41 L35 26 Q34 16 26 10 Z" fill="url(#cabB)" ${eqOut}/>
+    <path d="M-30 6 L-28 24 L-30 40 L-24 41 L-22 24 L-20 8 Z" fill="url(#cabB)" ${eqOut}/>
+    ${[[-31, 40], [-23, 40], [35, 40], [27, 40]].map(([x, y]) => `<rect x="${x}" y="${y}" width="9" height="5" rx="1.5" fill="#2a1a0f" stroke="${EQ_OL}" stroke-width="1.2"/>`).join("")}
+    <path d="M-12 -20 Q-24 -40 -38 -50 L-50 -46 Q-44 -30 -36 -10 Q-32 2 -24 6 Z" fill="url(#cabB)" ${eqOut}/>
+    <path d="M-38 -50 Q-48 -56 -56 -50 L-74 -32 Q-79 -25 -73 -21 Q-67 -18 -60 -23 L-46 -36 Z" fill="url(#cabB)" ${eqOut}/>
+    <path d="M-36 -54 Q-26 -44 -14 -20 L-8 -22 Q-20 -46 -32 -58 Z" fill="#2a1a0f" ${eqOut}/>
+    <path d="M-44 -54 L-42 -64 L-36 -54 Z" fill="url(#cabB)" ${eqOut}/>
+    <path d="M-62 -42 L-52 -50" stroke="#ecc195" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+    <circle cx="-52" cy="-44" r="2.6" fill="${EQ_OL}"/><circle cx="-51.3" cy="-44.7" r="0.9" fill="#fff"/>
+    <ellipse cx="-73" cy="-28" rx="2" ry="1.4" fill="${EQ_OL}"/>
+    <path d="M-76 -23 Q-70 -20 -64 -22" stroke="${EQ_OL}" stroke-width="1.4" fill="none" stroke-linecap="round"/>`,
+
+  coche: `<defs>${eqLg("cocB", [[0, "#7fb3f0"], [0.5, "#3f7fd4"], [1, "#22508f"]])}${eqLg("cocV", [[0, "#e8f2fc"], [1, "#9fbedd"]])}</defs>
+    <path d="M-76 18 L-76 0 Q-74 -10 -58 -12 L-38 -36 Q-34 -40 -26 -40 L28 -40 Q36 -40 40 -34 L56 -12 Q76 -10 78 2 L78 18 Q78 24 70 24 L-70 24 Q-76 24 -76 18 Z" fill="url(#cocB)" ${eqOut}/>
+    <path d="M-30 -34 L-6 -34 L-6 -14 L-48 -14 Z" fill="url(#cocV)" ${eqOut}/>
+    <path d="M2 -34 L26 -34 Q31 -34 34 -30 L46 -14 L2 -14 Z" fill="url(#cocV)" ${eqOut}/>
+    <path d="M-26 -30 L-34 -18 M10 -30 L4 -18" stroke="#ffffff" stroke-width="2.5" opacity="0.8" stroke-linecap="round"/>
+    <path d="M-2 -14 L-2 18 M-46 -6 L-40 -6 M6 -6 L12 -6" stroke="${EQ_OL}" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M-70 -4 Q-20 -10 72 -2" stroke="#a9cdf6" stroke-width="2.5" fill="none" opacity="0.7"/>
+    <path d="M70 -6 L78 -4 L78 4 L70 4 Z" fill="#ffe08a" ${eqOut}/><path d="M-76 -2 L-70 -2 L-70 6 L-76 6 Z" fill="#e2372a" ${eqOut}/>
+    ${[-46, 46].map(x => `<circle cx="${x}" cy="22" r="17" fill="#202227" ${eqOut}/><circle cx="${x}" cy="22" r="9.5" fill="#c8cdd4" stroke="${EQ_OL}" stroke-width="1.5"/>
+      ${[0, 72, 144, 216, 288].map(a => `<circle cx="${(x + 5.5 * Math.cos(a * Math.PI / 180)).toFixed(1)}" cy="${(22 + 5.5 * Math.sin(a * Math.PI / 180)).toFixed(1)}" r="1.6" fill="#6b717b"/>`).join("")}`).join("")}`,
+
+  hipopotamo: `<defs>${eqRg("hipB", [[0, "#b7aebd"], [0.6, "#8a7f93"], [1, "#5c5266"]], 0.45, 0.25)}${eqRg("hipH", [[0, "#c3bac9"], [0.7, "#93889c"], [1, "#665b70"]])}</defs>
+    ${[-14, 46].map(x => `<rect x="${x}" y="18" width="16" height="26" rx="6" fill="#6f6479" ${eqOut}/>`).join("")}
+    <path d="M-30 6 Q-34 -32 12 -34 Q62 -34 66 -2 Q68 26 40 30 L-10 30 Q-30 28 -30 6 Z" fill="url(#hipB)" ${eqOut}/>
+    <path d="M-10 22 Q20 32 52 22" stroke="#d9a9b4" stroke-width="5" fill="none" stroke-linecap="round" opacity="0.7"/>
+    <path d="M8 -26 Q34 -32 54 -20" stroke="#d3cbd8" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.8"/>
+    ${[-22, 32].map(x => `<rect x="${x}" y="20" width="17" height="26" rx="6" fill="url(#hipB)" ${eqOut}/><path d="M${x + 3} 44 l3 -3 M${x + 8} 44 l0 -3 M${x + 13} 44 l-3 -3" stroke="${EQ_OL}" stroke-width="1.2"/>`).join("")}
+    <path d="M-30 -18 Q-44 -30 -60 -22 Q-80 -14 -78 4 Q-76 18 -56 18 Q-38 18 -26 4 Z" fill="url(#hipH)" ${eqOut}/>
+    <path d="M-76 0 Q-60 8 -40 4" stroke="${EQ_OL}" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <path d="M-66 4 L-66 10 M-56 5 L-56 11" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="-70" cy="-12" rx="2.4" ry="1.6" fill="${EQ_OL}"/><ellipse cx="-62" cy="-14" rx="2.4" ry="1.6" fill="${EQ_OL}"/>
+    <circle cx="-44" cy="-24" r="5" fill="#eef0f3" stroke="${EQ_OL}" stroke-width="1.5"/><circle cx="-45" cy="-24" r="2.4" fill="${EQ_OL}"/>
+    <path d="M-34 -30 Q-32 -40 -26 -36 Q-26 -30 -30 -28 Z" fill="#7c718a" ${eqOut}/><path d="M-31 -34 Q-29 -36 -28 -33" stroke="#d9a9b4" stroke-width="1.4" fill="none"/>`,
+
+  elefante: `<defs>${eqRg("eleB", [[0, "#c0c4cc"], [0.6, "#8e949f"], [1, "#5f646e"]], 0.45, 0.25)}${eqLg("eleE", [[0, "#a3a8b2"], [1, "#6d727c"]], 1, 0)}</defs>
+    <path d="M62 -10 Q72 2 68 16" stroke="${EQ_OL}" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M66 14 l4 6 l-6 -2 Z" fill="${EQ_OL}"/>
+    ${[-8, 42].map(x => `<rect x="${x}" y="10" width="16" height="34" rx="6" fill="#6f7580" ${eqOut}/>`).join("")}
+    <path d="M-28 4 Q-30 -36 16 -38 Q62 -38 64 -4 Q66 20 44 22 L-10 22 Q-28 22 -28 4 Z" fill="url(#eleB)" ${eqOut}/>
+    <path d="M6 -32 Q32 -36 54 -24" stroke="#d3d6dc" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.8"/>
+    ${[-20, 30].map(x => `<rect x="${x}" y="12" width="17" height="34" rx="6" fill="url(#eleB)" ${eqOut}/><path d="M${x + 3} 44 h3 M${x + 8} 44 h3" stroke="#eef0f3" stroke-width="2.2" stroke-linecap="round"/><path d="M${x + 2} 30 h12" stroke="#6f7580" stroke-width="1.2"/>`).join("")}
+    <path d="M-28 -24 Q-40 -38 -54 -30 Q-66 -22 -64 -4 Q-62 6 -66 16 Q-72 30 -64 40 Q-58 44 -56 38 Q-62 28 -56 18 Q-50 8 -40 4 Z" fill="url(#eleB)" ${eqOut}/>
+    <path d="M-62 14 h6 M-60 22 h5 M-60 30 h5" stroke="#6f7580" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M-34 -32 Q-14 -44 -6 -22 Q0 -2 -14 8 Q-26 12 -32 -2 Z" fill="url(#eleE)" ${eqOut}/>
+    <path d="M-28 -26 Q-14 -32 -12 -16" stroke="#c3a2a8" stroke-width="3" fill="none" opacity="0.7" stroke-linecap="round"/>
+    <path d="M-58 4 Q-52 14 -42 10" stroke="#f4efe2" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M-58 4 Q-52 14 -42 10" stroke="${EQ_OL}" stroke-width="1" fill="none"/>
+    <circle cx="-48" cy="-18" r="2.6" fill="${EQ_OL}"/><circle cx="-47.4" cy="-18.6" r="0.9" fill="#fff"/>`,
+
+  trex: `<defs>${eqLg("trB", [[0, "#7be0a2"], [0.5, "#34b56e"], [1, "#1d7a46"]])}${eqLg("trL", [[0, "#2f9e60"], [1, "#16603a"]])}</defs>
+    <path d="M14 16 L8 40 L0 44 L18 44 L20 18 Z" fill="url(#trL)" ${eqOut}/>
+    <path d="M-26 -8 Q-4 -30 28 -18 Q58 -6 84 24 Q56 18 34 18 Q8 28 -16 18 Q-30 10 -26 -8 Z" fill="url(#trB)" ${eqOut}/>
+    <path d="M-16 14 Q6 22 30 16" stroke="#c9f0d6" stroke-width="5" fill="none" stroke-linecap="round" opacity="0.6"/>
+    ${[[0, -18], [14, -18], [28, -12], [42, -4]].map(([x, y]) => `<path d="M${x} ${y} l4 -6 l4 6" fill="#1d7a46" stroke="${EQ_OL}" stroke-width="1.2"/>`).join("")}
+    <path d="M30 16 L36 40 L28 44 L48 44 L44 14 Z" fill="url(#trB)" ${eqOut}/>
+    <path d="M-20 -4 Q-24 -22 -34 -32 L-64 -36 Q-80 -36 -80 -24 L-80 -14 Q-78 -4 -64 -6 L-46 -6 Q-36 4 -28 12 Z" fill="url(#trB)" ${eqOut}/>
+    <path d="M-80 -18 L-50 -17" stroke="${EQ_OL}" stroke-width="2"/>
+    ${[-76, -70, -64, -58].map(x => `<path d="M${x} -18 l2.5 5 l2.5 -5 Z" fill="#ffffff" stroke="${EQ_OL}" stroke-width="0.8"/>`).join("")}
+    <circle cx="-58" cy="-28" r="4" fill="#ffe08a" stroke="${EQ_OL}" stroke-width="1.4"/><ellipse cx="-58" cy="-28" rx="1.2" ry="3" fill="${EQ_OL}"/>
+    <path d="M-64 -33 L-52 -34" stroke="${EQ_OL}" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M-14 6 L-22 14 L-26 12 M-22 14 L-24 18" stroke="${EQ_OL}" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <path d="M-14 6 L-22 14" stroke="#34b56e" stroke-width="2" stroke-linecap="round"/>`,
+
+  camion: `<defs>${eqLg("camT", [[0, "#ffffff"], [0.8, "#e1e4e9"], [1, "#b8bdc6"]])}${eqLg("camC", [[0, "#ff8a5c"], [0.5, "#ff5a2e"], [1, "#b7381a"]])}</defs>
+    <rect x="-80" y="-40" width="104" height="58" rx="4" fill="url(#camT)" ${eqOut}/>
+    <rect x="-80" y="-12" width="104" height="8" fill="#ff5a2e"/><path d="M-80 -40 h104" stroke="#ffffff" stroke-width="3" opacity="0.8"/>
+    <path d="M26 -26 L54 -26 Q60 -26 64 -20 L76 -4 L78 18 L26 18 Z" fill="url(#camC)" ${eqOut}/>
+    <path d="M34 -20 L54 -20 L66 -4 L34 -4 Z" fill="#cfe4fa" ${eqOut}/><path d="M40 -18 L36 -8" stroke="#ffffff" stroke-width="2.5" opacity="0.9" stroke-linecap="round"/>
+    <path d="M44 0 v14" stroke="${EQ_OL}" stroke-width="1.4"/><rect x="72" y="4" width="6" height="6" rx="1" fill="#ffe08a" stroke="${EQ_OL}" stroke-width="1.2"/>
+    <rect x="22" y="-8" width="4" height="26" fill="#3a3c43"/>
+    <path d="M58 -28 l4 -6 l3 1" stroke="${EQ_OL}" stroke-width="2" fill="none"/>
+    <rect x="-82" y="16" width="162" height="5" rx="2" fill="#3a3c43" stroke="${EQ_OL}" stroke-width="1.4"/>
+    ${[-60, -36, 56].map(x => `<circle cx="${x}" cy="28" r="14" fill="#202227" ${eqOut}/><circle cx="${x}" cy="28" r="6.5" fill="#c8cdd4" stroke="${EQ_OL}" stroke-width="1.4"/><circle cx="${x}" cy="28" r="2" fill="#6b717b"/>`).join("")}`,
+
+  avion: `<defs>${eqLg("aviF", [[0, "#ffffff"], [0.6, "#e6e9ee"], [1, "#a9b0bb"]])}${eqLg("aviW", [[0, "#c8cdd5"], [1, "#8b93a1"]])}</defs>
+    <path d="M-10 6 L-40 44 L-26 44 L14 8 Z" fill="url(#aviW)" ${eqOut}/>
+    <path d="M-62 -6 L-80 -40 L-68 -40 L-46 -8 Z" fill="#ff5a2e" ${eqOut}/>
+    <path d="M-66 -34 L-58 -34" stroke="#ffffff" stroke-width="2"/>
+    <path d="M-80 0 Q-80 -14 -60 -14 L54 -14 Q78 -14 84 0 Q78 14 54 14 L-60 14 Q-80 14 -80 0 Z" fill="url(#aviF)" ${eqOut}/>
+    <path d="M-70 6 Q0 12 76 4" stroke="#ff5a2e" stroke-width="3" fill="none"/>
+    <path d="M60 -10 Q74 -9 80 -3 L66 -3 Z" fill="#2a3644" stroke="${EQ_OL}" stroke-width="1.2"/>
+    ${[...Array(10)].map((_, i) => `<rect x="${-46 + i * 10}" y="-7" width="5" height="6" rx="2" fill="#4f6a88"/>`).join("")}
+    <path d="M-14 -2 L-44 -30 L-34 -30 L10 -2 Z" fill="url(#aviW)" ${eqOut}/>
+    <rect x="-22" y="16" width="26" height="12" rx="6" fill="url(#aviW)" ${eqOut}/><ellipse cx="4" cy="22" rx="2.5" ry="5" fill="${EQ_OL}"/>
+    <path d="M-76 -4 L-92 -2 L-76 4 Z" fill="url(#aviW)" ${eqOut}/>`,
+
+  ballena: `<defs>${eqLg("balB", [[0, "#7fa8e0"], [0.5, "#3f6fb5"], [1, "#24477d"]])}</defs>
+    <path d="M60 -4 Q70 -12 84 -24 Q86 -10 78 -2 Q86 8 86 22 Q72 10 60 6 Z" fill="url(#balB)" ${eqOut}/>
+    <path d="M-80 6 Q-80 -30 -24 -32 Q30 -32 62 -4 L62 6 Q36 30 -24 32 Q-80 32 -80 6 Z" fill="url(#balB)" ${eqOut}/>
+    <path d="M-76 12 Q-40 34 30 18" fill="#c9daf2" opacity="0.85"/>
+    ${[0, 1, 2, 3, 4].map(i => `<path d="M${-70 + i * 2} ${15 + i * 2.5} Q${-36 + i * 4} ${30 + i * 0.5} ${20 - i * 3} ${18 + i}" stroke="#7a97c6" stroke-width="1.2" fill="none"/>`).join("")}
+    <path d="M-58 -22 Q-20 -30 30 -20" stroke="#a7c3ec" stroke-width="3.5" fill="none" stroke-linecap="round" opacity="0.8"/>
+    <path d="M16 -26 L24 -36 L28 -24 Z" fill="#335f9e" ${eqOut}/>
+    <path d="M-34 14 Q-28 30 -12 34 Q-20 22 -24 14 Z" fill="#335f9e" ${eqOut}/>
+    <circle cx="-56" cy="2" r="2.8" fill="${EQ_OL}"/><circle cx="-55.3" cy="1.3" r="0.9" fill="#fff"/>
+    <path d="M-80 8 Q-70 12 -60 10" stroke="${EQ_OL}" stroke-width="1.5" fill="none"/>
+    <path d="M-44 -32 Q-48 -46 -58 -50 M-44 -32 Q-40 -46 -30 -50 M-44 -32 L-44 -50" stroke="#bfe0ff" stroke-width="3" fill="none" stroke-linecap="round"/>`
+};
+
+// Dibujo completo: el objeto encima de una báscula que marca el peso total.
+function equivalenceIllustration(id, totalTxt){
+  const obj = EQUIV_SVG[id] || "";
+  const size = totalTxt.length > 9 ? 19 : 23;
+  return `<svg class="eq-illus" viewBox="0 0 240 270" role="img" aria-hidden="true">
+    <ellipse cx="120" cy="262" rx="96" ry="7" fill="rgba(255,255,255,0.06)"/>
+    <g class="eq-obj" transform="translate(120 104)">${obj}</g>
+    <rect x="14" y="150" width="212" height="12" rx="6" fill="#d7dae0"/>
+    <rect x="108" y="162" width="24" height="22" fill="#8b93a1"/>
+    <rect x="26" y="182" width="188" height="74" rx="16" fill="#1d1f25" stroke="#2b2d34" stroke-width="2"/>
+    <rect x="46" y="196" width="148" height="44" rx="9" fill="#08140d" stroke="rgba(52,197,121,0.45)" stroke-width="1.5"/>
+    <text class="eq-scale-num" x="120" y="226" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-weight="700" font-size="${size}" fill="#34c579">${escHtml(totalTxt)}</text>
+    <rect x="40" y="254" width="22" height="8" rx="3" fill="#2b2d34"/><rect x="178" y="254" width="22" height="8" rx="3" fill="#2b2d34"/>
+  </svg>`;
+}
+
+// Peso total del día: suma de kg × repeticiones de todas las series.
+function sessionTotalKg(session){
+  return (session.exercises || []).reduce((sum, ex)=> sum + exerciseVolume(ex.sets || []), 0);
+}
+
+// Elige el objeto entre los que salen de 1,5 a 25 unidades, como sacar bolas
+// de una bolsa: al azar y sin repetir ninguno hasta que hayan salido todos
+// los que encajan; entonces se vuelve a empezar (sin repetir justo el
+// último). Lo ya salido se guarda en este dispositivo, por usuario. Si
+// ninguno encaja, el más grande que quepa.
+const EQUIV_SEEN_KEY = "adeanfit_eq_vistos";
+
+function readEquivSeen(){
+  try{
+    const all = JSON.parse(localStorage.getItem(EQUIV_SEEN_KEY) || "{}");
+    const mine = all[localStorage.getItem(AUTH_USER_KEY) || ""];
+    return mine && Array.isArray(mine.seen) ? mine : { seen: [], last: null };
+  }catch(_){ return { seen: [], last: null }; }
+}
+
+function writeEquivSeen(data){
+  try{
+    const all = JSON.parse(localStorage.getItem(EQUIV_SEEN_KEY) || "{}");
+    all[localStorage.getItem(AUTH_USER_KEY) || ""] = data;
+    localStorage.setItem(EQUIV_SEEN_KEY, JSON.stringify(all));
+  }catch(_){ /* sin almacenamiento: simplemente al azar */ }
+}
+
+function pickWeightEquivalent(totalKg, rnd = Math.random){
+  const fits = WEIGHT_EQUIVALENTS.filter(e => totalKg / e.kg >= 1.5 && totalKg / e.kg <= 25);
+  if(!fits.length){
+    const below = WEIGHT_EQUIVALENTS.filter(e => totalKg >= e.kg);
+    return below.length ? below[below.length - 1] : WEIGHT_EQUIVALENTS[0];
+  }
+  const mem = readEquivSeen();
+  let pool = fits.filter(e => !mem.seen.includes(e.id));
+  if(!pool.length){
+    // Bolsa vacía: se rellena con los que encajan, sin el último que salió.
+    mem.seen = mem.seen.filter(id => !fits.some(e => e.id === id));
+    pool = fits.length > 1 ? fits.filter(e => e.id !== mem.last) : fits;
+  }
+  const pick = pool[Math.floor(rnd() * pool.length)];
+  mem.seen.push(pick.id);
+  mem.last = pick.id;
+  writeEquivSeen(mem);
+  return pick;
+}
+
+// "1,5" o "12": con un decimal por debajo de 10, entero a partir de ahí.
+function formatEquivalentCount(n){
+  if(n >= 9.95) return String(Math.round(n));
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : String(r).replace(".", ",");
+}
+
+function formatKgThousands(kg){
+  return String(Math.round(kg)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function showWeightEquivalent(session, onClose){
+  const total = sessionTotalKg(session);
+  if(!(total > 0)){ if(onClose) onClose(); return; }
+  const eq = pickWeightEquivalent(total);
+  const count = total / eq.kg;
+  const countTxt = formatEquivalentCount(count);
+  const name = countTxt === "1" ? eq.one : eq.many;
+  const exCount = (session.exercises || []).filter(ex => exerciseVolume(ex.sets || []) > 0).length;
+  const fechaLarga = new Date(session.date).toLocaleDateString("es-ES", { weekday:"long", day:"numeric", month:"long" });
+  const fecha = fechaLarga.charAt(0).toUpperCase() + fechaLarga.slice(1);
+
+  const overlay = document.createElement("div");
+  overlay.className = "eq-screen";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", `Hoy has levantado ${countTxt} ${name}`);
+  overlay.innerHTML = `
+    <div class="eq-inner">
+      <div class="eq-date">${escHtml(fecha)}</div>
+      <div class="eq-kicker">Hoy has levantado</div>
+      <div class="eq-big display"><span class="eq-num">${escHtml(countTxt)}</span> ${escHtml(name)}</div>
+      ${equivalenceIllustration(eq.id, `${formatKgThousands(total)} kg`)}
+      <div class="eq-total">${exCount ? `en ${exCount} ejercicio${exCount === 1 ? "" : "s"}` : ""}</div>
+      <div class="eq-brand display">ADEAN<span>EASYFIT</span></div>
+    </div>
+    <div class="eq-hint">Desliza hacia abajo para cerrar</div>`;
+  document.body.appendChild(overlay);
+  document.body.classList.add("eq-open");
+  if(navigator.vibrate) navigator.vibrate([60, 40, 120]);
+  // La báscula "pesa": el número sube de 0 al total en algo más de un segundo.
+  const scaleNum = overlay.querySelector(".eq-scale-num");
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(scaleNum && !reduceMotion){
+    const t0 = performance.now(), dur = 1200;
+    const step = (t)=>{
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      scaleNum.textContent = `${formatKgThousands(total * eased)} kg`;
+      if(k < 1 && document.body.contains(scaleNum)) requestAnimationFrame(step);
+    };
+    scaleNum.textContent = "0 kg";
+    requestAnimationFrame(step);
+  }
+  // La pista se va sola para que la captura salga limpia.
+  setTimeout(()=> overlay.classList.add("eq-hint-off"), 2800);
+
+  let startY = null, dy = 0, startT = 0, closed = false;
+  function close(){
+    if(closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKey);
+    overlay.style.transition = "transform 0.25s ease, opacity 0.25s ease";
+    overlay.style.transform = "translateY(100%)";
+    overlay.style.opacity = "0";
+    setTimeout(()=>{ overlay.remove(); document.body.classList.remove("eq-open"); if(onClose) onClose(); }, 250);
+  }
+  function onKey(e){ if(e.key === "Escape") close(); }
+  document.addEventListener("keydown", onKey);
+  overlay.addEventListener("pointerdown", (e)=>{
+    startY = e.clientY; dy = 0; startT = Date.now();
+    overlay.style.transition = "none";
+    try{ overlay.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  overlay.addEventListener("pointermove", (e)=>{
+    if(startY === null) return;
+    dy = Math.max(0, e.clientY - startY);
+    overlay.style.transform = `translateY(${dy}px)`;
+    overlay.style.opacity = String(Math.max(0.35, 1 - dy / 600));
+  });
+  function end(){
+    if(startY === null) return;
+    const fast = dy > 40 && (dy / Math.max(1, Date.now() - startT)) > 0.6;
+    startY = null;
+    if(dy > 110 || fast){ close(); return; }
+    overlay.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+    overlay.style.transform = ""; overlay.style.opacity = "";
+  }
+  overlay.addEventListener("pointerup", end);
+  overlay.addEventListener("pointercancel", end);
 }
 
 // =======================================================================
