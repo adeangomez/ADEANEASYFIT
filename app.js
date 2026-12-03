@@ -2130,12 +2130,12 @@ function showRecordCelebration(records){
 // EQUIVALENCIA DEL PESO LEVANTADO ("hoy has levantado 2 elefantes")
 // =======================================================================
 // Al guardar el día se suma el peso total levantado (kg × reps de cada serie)
-// y se enseña a pantalla completa como algo material, para hacer captura y
-// compartirla. Se cierra deslizando hacia abajo (o con Escape).
+// y se enseña a pantalla completa como algo material encima de una báscula,
+// para hacer captura y compartirla. Se cierra deslizando hacia abajo (o con Escape).
 //
 // Pesos aproximados, redondeados para que las cuentas salgan "bonitas".
 // Para añadir un objeto: un dibujo en EQUIV_SVG (cabe en 160×90, centrado en
-// 0,0) y una línea aquí.
+// 0,0, con la base hacia y=46) y una línea aquí.
 const WEIGHT_EQUIVALENTS = [
   { id:"gato",       kg:4,      one:"gato",            many:"gatos" },
   { id:"perro",      kg:30,     one:"perro labrador",  many:"perros labradores" },
@@ -2218,24 +2218,19 @@ const EQUIV_SVG = {
     <circle cx="-38" cy="-4" r="4" fill="${EQ_D}"/><path d="M-24 -34 Q-28 -50 -36 -54 M-24 -34 Q-20 -50 -12 -54" stroke="#9fc3ea" stroke-width="4" fill="none" stroke-linecap="round"/>`
 };
 
-// Dibujo completo: el objeto en alto y una persona levantándolo.
-function equivalenceIllustration(id){
+// Dibujo completo: el objeto encima de una báscula que marca el peso total.
+function equivalenceIllustration(id, totalTxt){
   const obj = EQUIV_SVG[id] || "";
-  return `<svg class="eq-illus" viewBox="0 0 240 300" role="img" aria-hidden="true">
-    <ellipse cx="120" cy="288" rx="74" ry="8" fill="rgba(255,255,255,0.06)"/>
-    <g transform="translate(120 78)">${obj}</g>
-    <g stroke="var(--iron)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
-      <path d="M95 126 L84 160 L104 176"/><path d="M145 126 L156 160 L136 176"/>
-      <path d="M120 176 L120 222"/>
-      <path d="M120 222 L92 248 L88 282"/><path d="M120 222 L148 248 L152 282"/>
-      <path d="M104 176 L136 176"/>
-    </g>
-    <g stroke="var(--iron)" stroke-width="12" stroke-linecap="round" fill="none">
-      <path d="M100 178 L86 150 L96 124"/><path d="M140 178 L154 150 L144 124"/>
-    </g>
-    <circle cx="120" cy="156" r="15" fill="var(--iron)"/>
-    <path d="M110 157 Q120 166 130 157" stroke="${EQ_D}" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-    <circle cx="114" cy="152" r="2" fill="${EQ_D}"/><circle cx="126" cy="152" r="2" fill="${EQ_D}"/>
+  const size = totalTxt.length > 9 ? 19 : 23;
+  return `<svg class="eq-illus" viewBox="0 0 240 270" role="img" aria-hidden="true">
+    <ellipse cx="120" cy="262" rx="96" ry="7" fill="rgba(255,255,255,0.06)"/>
+    <g class="eq-obj" transform="translate(120 104)">${obj}</g>
+    <rect x="14" y="150" width="212" height="12" rx="6" fill="#d7dae0"/>
+    <rect x="108" y="162" width="24" height="22" fill="#8b93a1"/>
+    <rect x="26" y="182" width="188" height="74" rx="16" fill="#1d1f25" stroke="#2b2d34" stroke-width="2"/>
+    <rect x="46" y="196" width="148" height="44" rx="9" fill="#08140d" stroke="rgba(52,197,121,0.45)" stroke-width="1.5"/>
+    <text class="eq-scale-num" x="120" y="226" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-weight="700" font-size="${size}" fill="#34c579">${escHtml(totalTxt)}</text>
+    <rect x="40" y="254" width="22" height="8" rx="3" fill="#2b2d34"/><rect x="178" y="254" width="22" height="8" rx="3" fill="#2b2d34"/>
   </svg>`;
 }
 
@@ -2284,14 +2279,28 @@ function showWeightEquivalent(session, onClose){
       <div class="eq-date">${escHtml(fecha)}</div>
       <div class="eq-kicker">Hoy has levantado</div>
       <div class="eq-big display"><span class="eq-num">${escHtml(countTxt)}</span> ${escHtml(name)}</div>
-      ${equivalenceIllustration(eq.id)}
-      <div class="eq-total mono">${escHtml(formatKgThousands(total))} kg en total${exCount ? ` · ${exCount} ejercicio${exCount === 1 ? "" : "s"}` : ""}</div>
+      ${equivalenceIllustration(eq.id, `${formatKgThousands(total)} kg`)}
+      <div class="eq-total">${exCount ? `en ${exCount} ejercicio${exCount === 1 ? "" : "s"}` : ""}</div>
       <div class="eq-brand display">ADEAN<span>EASYFIT</span></div>
     </div>
     <div class="eq-hint">Desliza hacia abajo para cerrar</div>`;
   document.body.appendChild(overlay);
   document.body.classList.add("eq-open");
   if(navigator.vibrate) navigator.vibrate([60, 40, 120]);
+  // La báscula "pesa": el número sube de 0 al total en algo más de un segundo.
+  const scaleNum = overlay.querySelector(".eq-scale-num");
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(scaleNum && !reduceMotion){
+    const t0 = performance.now(), dur = 1200;
+    const step = (t)=>{
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      scaleNum.textContent = `${formatKgThousands(total * eased)} kg`;
+      if(k < 1 && document.body.contains(scaleNum)) requestAnimationFrame(step);
+    };
+    scaleNum.textContent = "0 kg";
+    requestAnimationFrame(step);
+  }
   // La pista se va sola para que la captura salga limpia.
   setTimeout(()=> overlay.classList.add("eq-hint-off"), 2800);
 

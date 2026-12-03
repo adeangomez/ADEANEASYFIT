@@ -404,15 +404,16 @@
   .eq-kicker{ font-size:17px; color:var(--text-dim); font-weight:600; }
   .eq-big{ font-size:38px; line-height:1.08; margin-top:6px; color:var(--text); }
   .eq-num{ color:var(--iron); font-size:64px; display:block; line-height:1; margin-bottom:2px; }
-  .eq-illus{ width:min(72vw, 280px); height:auto; margin:18px 0 10px; animation: eqLift 2.4s ease-in-out infinite; }
-  @keyframes eqLift{ 0%,100%{ transform: translateY(0); } 50%{ transform: translateY(-6px); } }
-  .eq-total{ font-size:14px; color:var(--text-dim); }
+  .eq-illus{ width:min(78vw, 300px); height:auto; margin:20px 0 8px; }
+  .eq-obj{ animation: eqDrop 0.5s cubic-bezier(0.34, 1.4, 0.64, 1) 0.15s both; }
+  @keyframes eqDrop{ from{ opacity:0; translate: 0 -40px; } to{ opacity:1; translate: 0 0; } }
+  .eq-total{ font-size:14px; color:var(--text-dim); min-height:18px; }
   .eq-brand{ margin-top:28px; font-size:15px; letter-spacing:0.08em; color:var(--text); }
   .eq-brand span{ color:var(--iron); }
   .eq-hint{ position:absolute; left:0; right:0; bottom:calc(18px + var(--safe-bottom)); text-align:center; font-size:12px; color:var(--text-faint); transition: opacity 0.6s ease; }
   .eq-hint::before{ content:""; display:block; width:38px; height:4px; border-radius:2px; background:var(--line); margin:0 auto 8px; }
   .eq-screen.eq-hint-off .eq-hint{ opacity:0; }
-  @media (prefers-reduced-motion: reduce){ .eq-screen, .eq-illus{ animation:none; } }
+  @media (prefers-reduced-motion: reduce){ .eq-screen, .eq-obj{ animation:none; } }
 
   /* CELEBRACIÓN DE RÉCORD */
   .record-trophy{
