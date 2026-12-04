@@ -555,6 +555,7 @@ async function handleRequest(request, env) {
 
       await env.ADEANFIT_KV.delete("user:" + username);
       await env.ADEANFIT_KV.delete("data:" + username);
+      await env.ADEANFIT_KV.delete("pushsub:" + username);
       return json({ ok: true });
     }
 
@@ -703,6 +704,7 @@ async function handleRequest(request, env) {
 
       data._rev = (typeof data._rev === "number" ? data._rev : 0) + 1;
       await env.ADEANFIT_KV.put("data:" + username, JSON.stringify(data));
+      if (existingIdx < 0) await avisarAhora(env, username, "rutinaNueva");
       return json({ ok: true, plan: planOut, activePlanId: data.activePlanId });
     }
 
@@ -786,6 +788,7 @@ async function handleRequest(request, env) {
 
       toData._rev = (typeof toData._rev === "number" ? toData._rev : 0) + 1;
       await env.ADEANFIT_KV.put("data:" + toUsername, JSON.stringify(toData));
+      await avisarAhora(env, toUsername, "rutinaNueva");
       return json({ ok: true, plan: copiedPlan, activePlanId: toData.activePlanId });
     }
 
@@ -1406,6 +1409,38 @@ Reglas: entre 1 y 4 días. Entre 3 y ${EXERCISE_LIBRARY_NAMES.length} ejercicios
       return json({ ok: true, users, data: datos });
     }
 
+    // ---------------------------------------------------------------
+    // RECORDATORIOS (notificaciones push)
+    //   GET  /push         -> { publicKey, reminders }
+    //   POST /push         -> { subscription?, reminders? } guarda la
+    //                         suscripción de este móvil y/o las preferencias
+    //   POST /push/baja    -> { endpoint } este móvil deja de recibir avisos
+    // ---------------------------------------------------------------
+    if (path === "/push" || path === "/push/baja") {
+      const username = await getUserFromToken(env, request);
+      if (!username) return err("No autenticado.", 401);
+      const rec = await leerPushsub(env, username);
+      if (path === "/push" && request.method === "GET") {
+        const vapid = await vapidKeys(env);
+        return json({ publicKey: vapid.publicKey, reminders: rec.reminders });
+      }
+      if (request.method !== "POST") return err("Ruta no encontrada.", 404);
+      const body = await readJson(request, 4096);
+      if (!body || typeof body !== "object") return err("Datos inválidos.");
+      if (path === "/push/baja") {
+        rec.subs = rec.subs.filter(s => s.endpoint !== body.endpoint);
+      } else {
+        if (body.subscription !== undefined) {
+          const sub = suscripcionValida(body.subscription);
+          if (!sub) return err("Suscripción no válida.");
+          rec.subs = [sub, ...rec.subs.filter(s => s.endpoint !== sub.endpoint)].slice(0, PUSH_MAX_SUBS);
+        }
+        if (body.reminders !== undefined) rec.reminders = preferenciasValidas(body.reminders);
+      }
+      await env.ADEANFIT_KV.put("pushsub:" + username, JSON.stringify(rec));
+      return json({ ok: true, reminders: rec.reminders });
+    }
+
     return err("Ruta no encontrada.", 404);
 }
 
@@ -1431,8 +1466,12 @@ export default {
   //  - Variable de entorno secreta RESEND_API_KEY (cuenta gratuita en resend.com)
   //  - Un Cron Trigger configurado en Cloudflare (Settings -> Triggers -> Cron Triggers),
   //    por ejemplo "0 8 * * *" para que se compruebe cada día a las 8:00 UTC.
+  // La tarea corre cada hora: los emails solo a las 08:00 UTC (como antes)
+  // y los recordatorios de entreno, cada hora a quien le toque.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runProgressEmailSweep(env));
+    const cuando = new Date(event && event.scheduledTime ? event.scheduledTime : Date.now());
+    if (cuando.getUTCHours() === 8) ctx.waitUntil(runProgressEmailSweep(env));
+    ctx.waitUntil(runRecordatoriosSweep(env, cuando));
   },
 };
 
@@ -2390,4 +2429,273 @@ async function buildClientExcel(username, data, startDate, imageFetcher) {
 
 function escapeHtmlEmail(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+// =====================================================================
+// RECORDATORIOS DE ENTRENO (notificaciones push)
+// =====================================================================
+// El móvil del cliente se "suscribe" a las notificaciones (el navegador da
+// una dirección de Google, Apple o Mozilla a la que mandarle avisos) y eso
+// se guarda en "pushsub:<usuario>" junto con sus preferencias (días y hora).
+// Cada hora, la tarea programada mira a quién le toca aviso a esa hora (en
+// hora de España) y se lo manda. Los avisos van cifrados con el estándar
+// Web Push (RFC 8291 y VAPID, RFC 8292) usando solo WebCrypto: sin
+// librerías ni servicios de pago. Las claves VAPID las genera el propio
+// Worker la primera vez y las guarda en "config:vapid".
+//
+// Los textos NO llevan kilos ni datos de salud: se ven con el móvil bloqueado.
+
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/, /^updates\.push\.services\.mozilla\.com$/,
+  /\.notify\.windows\.com$/, /^web\.push\.apple\.com$/, /\.push\.apple\.com$/];
+const PUSH_MAX_SUBS = 5;
+const DIAS_HASTA_AVISO_VUELTA = 3;
+
+const MENSAJES_RECORDATORIO = {
+  entreno: [
+    ["Hoy toca {dia} 🏋️", "¿Preparado, {nombre}? Tu entreno te está esperando 💪"],
+    ["{nombre}, es tu momento ⏰", "{dia} en la agenda. Una sesión más cerca de tu objetivo 🎯"],
+    ["Hoy se entrena 💥", "Lo difícil es empezar. Abre la app y a por el {dia} 🚀"],
+    ["Tu yo de mañana te lo agradecerá 🙌", "Hoy toca {dia}. ¡Vamos! 💪"],
+    ["Constancia > motivación 🧠", "No hace falta tener ganas, hace falta empezar. Hoy: {dia} 🏋️"],
+    ["{dia} te espera 🔥", "Calienta bien y a disfrutar del entreno, {nombre} 😎"],
+    ["Otro día, otra oportunidad ☀️", "Tu rutina de hoy está lista. ¿Empezamos? 💪"],
+    ["Hoy suma ➕", "Cada serie cuenta. Tu {dia} está listo en la app 🔥"],
+  ],
+  vuelta: [
+    ["Te echamos de menos, {nombre} 👋", "Unos días de pausa no borran lo conseguido. ¿Volvemos hoy? 💪"],
+    ["Retomar es de valientes 🦁", "No hace falta un entreno perfecto, solo empezar. Tu rutina sigue ahí 🏋️"],
+    ["¿Seguimos donde lo dejaste? 🔄", "Tu progreso te espera. Hoy es buen día para volver 🌟"],
+    ["Un pequeño paso hoy 👣", "Aunque sea una sesión corta, cuenta. ¡Ánimo! 💪"],
+  ],
+  rutinaNueva: [
+    ["¡Rutina nueva! 🆕", "Tu entrenador te ha preparado una rutina. Échale un vistazo antes de empezar 👀"],
+    ["Nuevo plan listo 📋", "Hay una rutina nueva en tu app. ¡A por ella! 🚀"],
+    ["Cambio de rutina 🔄", "Nuevos ejercicios, nuevos retos. Tu plan ya está en la app 💪"],
+  ],
+};
+
+// Elige un mensaje al azar sin repetir el último; si no hay día, descarta
+// los que lo necesitan. Devuelve [índice, título, cuerpo].
+function elegirMensaje(tipo, nombre, dia, ultimo, azar = Math.random) {
+  const lista = MENSAJES_RECORDATORIO[tipo];
+  let candidatos = lista.map((m, i) => i).filter(i => dia || !(lista[i][0] + lista[i][1]).includes("{dia}"));
+  if (candidatos.length > 1) candidatos = candidatos.filter(i => i !== ultimo);
+  const i = candidatos[Math.floor(azar() * candidatos.length)];
+  const rellenar = s => s.replace(/\{nombre\}/g, nombre).replace(/\{dia\}/g, dia || "");
+  return [i, rellenar(lista[i][0]), rellenar(lista[i][1])];
+}
+
+// "ana.lopez" -> "Ana"
+function nombreParaAviso(username) {
+  const p = String(username || "").split(/[._\-\s]+/)[0] || "";
+  return p ? p.charAt(0).toUpperCase() + p.slice(1) : "";
+}
+
+// Fecha y hora de España: { ymd: "2026-12-04", weekday: 1-7 (lunes = 1), hour: 0-23 }
+function madridAhora(date = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23", weekday: "short",
+  }).formatToParts(date).map(p => [p.type, p.value]));
+  const weekday = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[parts.weekday];
+  return { ymd: `${parts.year}-${parts.month}-${parts.day}`, weekday, hour: Number(parts.hour) };
+}
+function diasEntreYmd(a, b) { return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000); }
+
+function preferenciasValidas(p) {
+  const out = { active: false, days: [1, 3, 5], hour: 18 };
+  if (!p || typeof p !== "object") return out;
+  out.active = p.active === true;
+  if (Array.isArray(p.days)) {
+    const d = [...new Set(p.days.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 7))].sort();
+    out.days = d;
+  }
+  const h = Number(p.hour);
+  if (Number.isInteger(h) && h >= 6 && h <= 23) out.hour = h;
+  return out;
+}
+
+function suscripcionValida(s) {
+  if (!s || typeof s !== "object" || typeof s.endpoint !== "string" || s.endpoint.length > 1000) return null;
+  let u;
+  try { u = new URL(s.endpoint); } catch (e) { return null; }
+  // Solo se mandan avisos a los servicios de push de los navegadores, nunca a
+  // una dirección cualquiera que alguien meta a mano.
+  if (u.protocol !== "https:" || !PUSH_HOSTS.some(re => re.test(u.hostname))) return null;
+  const k = s.keys || {};
+  if (typeof k.p256dh !== "string" || typeof k.auth !== "string") return null;
+  try {
+    if (b64uDecode(k.p256dh).length !== 65 || b64uDecode(k.auth).length !== 16) return null;
+  } catch (e) { return null; }
+  return { endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } };
+}
+
+function b64uEncode(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64uDecode(str) {
+  const s = String(str).replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(s + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+function concatBytes(...arrs) {
+  const out = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0));
+  let o = 0;
+  for (const a of arrs) { out.set(a, o); o += a.length; }
+  return out;
+}
+
+async function vapidKeys(env) {
+  const raw = await env.ADEANFIT_KV.get("config:vapid");
+  if (raw) {
+    const v = JSON.parse(raw);
+    const privateKey = await crypto.subtle.importKey("jwk", v.privateJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    return { publicKey: v.publicKey, privateKey };
+  }
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = b64uEncode(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  await env.ADEANFIT_KV.put("config:vapid", JSON.stringify({ publicKey, privateJwk }));
+  return { publicKey, privateKey: pair.privateKey };
+}
+
+async function vapidJwt(audience, privateKey) {
+  const enc = new TextEncoder();
+  const header = b64uEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payload = b64uEncode(enc.encode(JSON.stringify({
+    aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "mailto:adeangomez873@gmail.com",
+  })));
+  const firma = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, enc.encode(header + "." + payload));
+  return header + "." + payload + "." + b64uEncode(new Uint8Array(firma));
+}
+
+async function hkdf(salt, ikm, info, bits) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bits));
+}
+
+// Cifrado "aes128gcm" de RFC 8291 (un único bloque).
+async function cifrarPush(sub, texto) {
+  const enc = new TextEncoder();
+  const uaPublic = b64uDecode(sub.keys.p256dh);
+  const authSecret = b64uDecode(sub.keys.auth);
+  const local = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, local.privateKey, 256));
+  const ikm = await hkdf(authSecret, ecdh, concatBytes(enc.encode("WebPush: info\0"), uaPublic, asPublic), 256);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 128);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 96);
+  const aesKey = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const cifrado = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, concatBytes(enc.encode(texto), new Uint8Array([2]))));
+  const cabecera = new Uint8Array(21);
+  cabecera.set(salt, 0);
+  new DataView(cabecera.buffer).setUint32(16, 4096);
+  cabecera[20] = asPublic.length;
+  return concatBytes(cabecera, asPublic, cifrado);
+}
+
+// Manda un aviso a todas las suscripciones del usuario. Devuelve las que
+// siguen vivas (las caducadas, 404/410, se descartan).
+async function enviarPush(vapid, subs, mensaje, ttl) {
+  const vivas = [];
+  for (const sub of subs) {
+    try {
+      const body = await cifrarPush(sub, JSON.stringify(mensaje));
+      const jwt = await vapidJwt(new URL(sub.endpoint).origin, vapid.privateKey);
+      const r = await fetch(sub.endpoint, {
+        method: "POST",
+        headers: {
+          "Authorization": `vapid t=${jwt}, k=${vapid.publicKey}`,
+          "Content-Encoding": "aes128gcm",
+          "Content-Type": "application/octet-stream",
+          "TTL": String(ttl),
+          "Urgency": "normal",
+        },
+        body,
+      });
+      if (r.status === 404 || r.status === 410) continue;
+      if (!r.ok) console.error("Push rechazado: estado " + r.status);
+      vivas.push(sub);
+    } catch (e) {
+      console.error("Push fallido", e && e.message);
+      vivas.push(sub);
+    }
+  }
+  return vivas;
+}
+
+async function leerPushsub(env, username) {
+  const raw = await env.ADEANFIT_KV.get("pushsub:" + username);
+  const r = raw ? JSON.parse(raw) : {};
+  return { subs: Array.isArray(r.subs) ? r.subs : [], reminders: preferenciasValidas(r.reminders), last: r.last || {}, sentYmd: r.sentYmd || null };
+}
+
+// Aviso inmediato (p. ej. rutina nueva del entrenador). Nunca rompe la
+// acción que lo provoca.
+async function avisarAhora(env, username, tipo) {
+  try {
+    const rec = await leerPushsub(env, username);
+    if (!rec.subs.length) return;
+    const [i, title, body] = elegirMensaje(tipo, nombreParaAviso(username), null, rec.last[tipo]);
+    const vapid = await vapidKeys(env);
+    rec.subs = await enviarPush(vapid, rec.subs, { title, body, tag: tipo }, 86400);
+    rec.last[tipo] = i;
+    await env.ADEANFIT_KV.put("pushsub:" + username, JSON.stringify(rec));
+  } catch (e) {
+    console.error("No se pudo mandar el aviso " + tipo, e && e.message);
+  }
+}
+
+// Qué aviso le toca a un usuario ahora mismo (o null).
+function avisoQueToca(rec, data, ahora) {
+  const r = rec.reminders;
+  if (!r.active || !rec.subs.length || ahora.hour !== r.hour || rec.sentYmd === ahora.ymd) return null;
+  const sesiones = (data && data.state && Array.isArray(data.state.sessions)) ? data.state.sessions : [];
+  let ultima = null;
+  for (const s of sesiones) {
+    const t = Date.parse(s && s.date);
+    if (!Number.isNaN(t) && (ultima === null || t > ultima)) ultima = t;
+  }
+  const ultimaYmd = ultima === null ? null : madridAhora(new Date(ultima)).ymd;
+  if (ultimaYmd === ahora.ymd) return null; // ya ha entrenado hoy
+  const plans = (data && Array.isArray(data.plans)) ? data.plans : [];
+  const plan = plans.find(p => p.id === data.activePlanId) || plans[0] || null;
+  const dias = plan && Array.isArray(plan.days) ? plan.days : [];
+  const idx = data && data.state ? Number(data.state.currentDayIndex) || 0 : 0;
+  const dia = dias.length ? String(dias[((idx % dias.length) + dias.length) % dias.length].name || "") : "";
+  if (ultimaYmd && diasEntreYmd(ultimaYmd, ahora.ymd) === DIAS_HASTA_AVISO_VUELTA) return { tipo: "vuelta", dia };
+  if (r.days.includes(ahora.weekday)) return { tipo: "entreno", dia };
+  return null;
+}
+
+async function runRecordatoriosSweep(env, date = new Date()) {
+  const ahora = madridAhora(date);
+  let vapid = null;
+  let cursor;
+  do {
+    const page = await env.ADEANFIT_KV.list({ prefix: "pushsub:", cursor });
+    for (const k of page.keys) {
+      const username = k.name.slice("pushsub:".length);
+      try {
+        const rec = await leerPushsub(env, username);
+        // Filtro barato antes de leer los datos completos del usuario.
+        if (!rec.reminders.active || !rec.subs.length || rec.reminders.hour !== ahora.hour || rec.sentYmd === ahora.ymd) continue;
+        const dataRaw = await env.ADEANFIT_KV.get("data:" + username);
+        const aviso = avisoQueToca(rec, dataRaw ? JSON.parse(dataRaw) : null, ahora);
+        if (!aviso) continue;
+        vapid = vapid || await vapidKeys(env);
+        const [i, title, body] = elegirMensaje(aviso.tipo, nombreParaAviso(username), aviso.dia || null, rec.last[aviso.tipo]);
+        rec.subs = await enviarPush(vapid, rec.subs, { title, body, tag: "recordatorio" }, 3600);
+        rec.last[aviso.tipo] = i;
+        rec.sentYmd = ahora.ymd;
+        await env.ADEANFIT_KV.put("pushsub:" + username, JSON.stringify(rec));
+      } catch (e) {
+        console.error("Fallo con un recordatorio", e && e.message);
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
 }

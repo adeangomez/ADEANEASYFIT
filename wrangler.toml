@@ -12,10 +12,11 @@ id = "91f4a7e8f5ec480baeb5b7124bab7c3e"
 [ai]
 binding = "AI"
 
-# Envío diario automático de emails de progreso (comprueba cada día a
-# las 08:00 UTC a quién le toca según su frecuencia configurada)
+# Tarea programada cada hora: a las 08:00 UTC manda los emails de progreso
+# a quien le toquen y, cada hora, los recordatorios de entreno (push).
+# Sigue siendo UNA sola tarea (el plan gratuito permite 5 por cuenta).
 [triggers]
-crons = ["0 8 * * *"]
+crons = ["0 * * * *"]
 
 # ADMIN_KEY y RESEND_API_KEY NO van aquí: son secretos y ya están
 # guardados de forma cifrada en el Worker (Settings -> Variables and
