@@ -941,6 +941,7 @@ function showAccountModal(){
         ${locked ? `${ICON_LOCK_INLINE} Podrás actualizar el peso en ${daysUntilWeightUpdate()} día${daysUntilWeightUpdate()===1?'':'s'}` : "Introducir peso en ayunas"}
       </button>
       <button class="btn-secondary" id="changePassBtn">Cambiar contraseña</button>
+      <button class="btn-secondary" id="recordatoriosBtn">🔔 Recordatorios de entreno</button>
       <button class="btn-secondary" data-legal-open="privacidad">Política de Privacidad y Cookies</button>
       <button class="btn-secondary" data-legal-open="aviso">Aviso Legal</button>
       <button class="btn-secondary" data-legal-open="condiciones">Condiciones de Uso</button>
@@ -967,6 +968,10 @@ function showAccountModal(){
     closeModal(overlay);
     showChangePasswordModal();
   });
+  document.getElementById("recordatoriosBtn").addEventListener("click", ()=>{
+    closeModal(overlay);
+    showRecordatoriosModal();
+  });
   if(!locked){
     document.getElementById("updateWeightBtn").addEventListener("click", ()=>{
       closeModal(overlay);
@@ -974,6 +979,171 @@ function showAccountModal(){
     });
   }
   wireAvatarControls(overlay);
+}
+
+// -------------------- RECORDATORIOS DE ENTRENO (notificaciones push) --------------------
+// El cliente elige días y hora; el servidor le manda el aviso a esa hora
+// (hora de España) con el día de la rutina que le toca. También avisa
+// cuando el entrenador le pone una rutina nueva, y la propia app felicita
+// al completar la semana. Los textos no muestran kilos ni datos de salud.
+const DIAS_RECORDATORIO = [[1,"L","lunes"],[2,"M","martes"],[3,"X","miércoles"],[4,"J","jueves"],[5,"V","viernes"],[6,"S","sábado"],[7,"D","domingo"]];
+const MENSAJES_CONSTANCIA = [
+  ["¡Semana completada! 🏆", "Has hecho todos tus entrenos. Así se construyen los resultados 💪"],
+  ["Constancia de 10 🔟", "Semana redonda, {nombre}. Disfruta del descanso 😌"],
+  ["Objetivo semanal cumplido ✅", "Cada semana como esta te acerca a tu meta. ¡Enhorabuena! 🎉"],
+];
+function pushSoportado(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function esIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function esAppInstalada(){ return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
+function claveRecordatorios(){ return "adeanfit.recordatorios." + currentUser; }
+function primerNombre(){
+  const p = String(currentUser || "").split(/[._\-\s]+/)[0] || "";
+  return p ? p.charAt(0).toUpperCase() + p.slice(1) : "";
+}
+function base64UrlABytes(str){
+  const s = str.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(s + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+async function registrarServiceWorker(){
+  if(!("serviceWorker" in navigator)) return null;
+  try{ return await navigator.serviceWorker.register("sw.js"); }
+  catch(e){ console.error("No se pudo registrar el service worker", e); return null; }
+}
+
+async function activarPushEnEsteMovil(){
+  // El permiso se pide lo primero, dentro del toque del usuario (iPhone lo exige).
+  const permiso = await Notification.requestPermission();
+  if(permiso !== "granted") throw new Error("Las notificaciones están bloqueadas. Actívalas para esta web en los ajustes del navegador y vuelve a intentarlo.");
+  await registrarServiceWorker();
+  const reg = await navigator.serviceWorker.ready;
+  const { publicKey } = await apiFetch("/push", { method: "GET" });
+  let sub = await reg.pushManager.getSubscription();
+  if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlABytes(publicKey) });
+  return sub.toJSON();
+}
+async function desactivarPushEnEsteMovil(){
+  const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
+  const sub = reg ? await reg.pushManager.getSubscription() : null;
+  if(sub){
+    await apiFetch("/push/baja", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
+    await sub.unsubscribe().catch(()=>{});
+  }
+}
+
+function showRecordatoriosModal(){
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  const horas = Array.from({ length: 18 }, (_, i) => i + 6);
+  let prefs = { active: false, days: [1, 3, 5], hour: 18 };
+  let aviso = "";
+  if(!pushSoportado()){
+    aviso = esIOS() && !esAppInstalada()
+      ? "En iPhone, primero añade la app a la pantalla de inicio (botón Compartir → «Añadir a pantalla de inicio») y ábrela desde ese icono. Después vuelve aquí."
+      : "Este navegador no permite notificaciones. Prueba con Chrome en Android o con la app añadida a la pantalla de inicio del iPhone.";
+  }
+  const pintar = () => {
+    overlay.innerHTML = `
+      <div class="modal-sheet">
+        <h3>Recordatorios de entreno</h3>
+        <div class="modal-sub">Un aviso con ánimo los días que entrenas, otro si llevas 3 días sin entrenar, uno al completar la semana y otro cuando tu entrenador te ponga una rutina nueva.</div>
+        ${aviso ? `<div class="hint" style="text-align:left;margin-bottom:12px;color:var(--down);">${escHtml(aviso)}</div>` : ``}
+        <label class="consent-row"><input type="checkbox" id="recActivo" ${prefs.active ? "checked" : ""} ${aviso ? "disabled" : ""}><span>Recibir recordatorios en este móvil</span></label>
+        <div id="recOpciones" style="${prefs.active ? "" : "display:none;"}">
+          <div class="field-group" style="margin-top:12px;">
+            <label id="recDiasLabel">Días de entreno</label>
+            <div class="filter-row" role="group" aria-labelledby="recDiasLabel" style="flex-wrap:wrap;">
+              ${DIAS_RECORDATORIO.map(([n, corto, largo]) => `<button type="button" data-dia="${n}" class="${prefs.days.includes(n) ? "active" : ""}" aria-pressed="${prefs.days.includes(n)}" aria-label="${largo}" style="min-width:44px;min-height:44px;">${corto}</button>`).join("")}
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="recHora">Hora del aviso</label>
+            <select id="recHora">${horas.map(h => `<option value="${h}" ${h === prefs.hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select>
+          </div>
+        </div>
+        <div class="hint" style="text-align:left;margin:10px 0;">Los avisos no muestran tus kilos ni datos de salud, porque se ven con el móvil bloqueado.</div>
+        <div id="recMsg" class="hint" style="text-align:left;"></div>
+        <button type="button" class="btn-primary" id="recGuardar" ${aviso ? "disabled" : ""}>Guardar</button>
+        <button type="button" class="btn-secondary" id="recCerrar">Cerrar</button>
+      </div>`;
+    overlay.querySelector("#recActivo").addEventListener("change", (e) => {
+      prefs.active = e.target.checked;
+      overlay.querySelector("#recOpciones").style.display = prefs.active ? "" : "none";
+    });
+    overlay.querySelectorAll("[data-dia]").forEach(b => b.addEventListener("click", () => {
+      const n = Number(b.dataset.dia);
+      prefs.days = prefs.days.includes(n) ? prefs.days.filter(d => d !== n) : [...prefs.days, n].sort();
+      b.classList.toggle("active", prefs.days.includes(n));
+      b.setAttribute("aria-pressed", String(prefs.days.includes(n)));
+    }));
+    overlay.querySelector("#recHora").addEventListener("change", (e) => { prefs.hour = Number(e.target.value); });
+    overlay.querySelector("#recCerrar").addEventListener("click", () => closeModal(overlay));
+    overlay.querySelector("#recGuardar").addEventListener("click", guardar);
+  };
+  const guardar = async () => {
+    const btn = overlay.querySelector("#recGuardar");
+    const msg = overlay.querySelector("#recMsg");
+    if(prefs.active && prefs.days.length === 0){ msg.textContent = "Elige al menos un día."; msg.style.color = "var(--down)"; return; }
+    btn.disabled = true; btn.textContent = "Guardando…";
+    try{
+      if(prefs.active){
+        const subscription = await activarPushEnEsteMovil();
+        await apiFetch("/push", { method: "POST", body: JSON.stringify({ subscription, reminders: prefs }) });
+        msg.textContent = "Guardado. Te avisaremos a las " + String(prefs.hour).padStart(2, "0") + ":00 los días elegidos 💪";
+      } else {
+        await apiFetch("/push", { method: "POST", body: JSON.stringify({ reminders: prefs }) });
+        await desactivarPushEnEsteMovil();
+        msg.textContent = "Recordatorios desactivados en este móvil.";
+      }
+      try{ localStorage.setItem(claveRecordatorios(), prefs.active ? "1" : "0"); }catch(e){}
+      msg.style.color = "var(--steel)";
+    }catch(e){
+      msg.textContent = "No se pudo guardar: " + e.message;
+      msg.style.color = "var(--down)";
+    }finally{
+      btn.disabled = false; btn.textContent = "Guardar";
+    }
+  };
+  pintar();
+  document.body.appendChild(overlay);
+  overlay.addEventListener("click", (e) => { if(e.target === overlay) closeModal(overlay); });
+  if(!aviso){
+    apiFetch("/push", { method: "GET" }).then(r => {
+      if(r && r.reminders && document.body.contains(overlay)){
+        prefs = r.reminders;
+        // Si este móvil ya no tiene permiso, se muestra apagado aunque el servidor lo tenga activo.
+        if(Notification.permission !== "granted") prefs.active = false;
+        pintar();
+      }
+    }).catch(()=>{});
+  }
+}
+
+// Felicitación local al guardar el último entreno de la semana (lunes a domingo).
+function avisarSiSemanaCompletada(){
+  try{
+    if(!("Notification" in window) || Notification.permission !== "granted") return;
+    if(localStorage.getItem(claveRecordatorios()) !== "1") return;
+    const plan = activePlan();
+    const n = plan && Array.isArray(plan.days) ? plan.days.length : 0;
+    if(!n) return;
+    const lunes = new Date();
+    lunes.setHours(0, 0, 0, 0);
+    lunes.setDate(lunes.getDate() - ((lunes.getDay() + 6) % 7));
+    const hechas = state.sessions.filter(s => s.planId === plan.id && new Date(s.date) >= lunes).length;
+    if(hechas !== n) return;
+    const clave = claveRecordatorios() + ".ultimoConstancia";
+    const ultimo = Number(localStorage.getItem(clave));
+    const candidatos = MENSAJES_CONSTANCIA.map((m, i) => i).filter(i => i !== ultimo);
+    const i = candidatos[Math.floor(Math.random() * candidatos.length)];
+    localStorage.setItem(clave, String(i));
+    const titulo = MENSAJES_CONSTANCIA[i][0];
+    const cuerpo = MENSAJES_CONSTANCIA[i][1].replace("{nombre}", primerNombre());
+    const opciones = { body: cuerpo, icon: "assets/icon-192.png", tag: "constancia" };
+    navigator.serviceWorker.getRegistration().then(reg => {
+      if(reg) reg.showNotification(titulo, opciones); else new Notification(titulo, opciones);
+    }).catch(()=>{});
+  }catch(e){ console.warn("Aviso de semana completada no mostrado", e); }
 }
 
 // -------------------- FOTO DE PERFIL --------------------
@@ -2038,6 +2208,7 @@ async function onSaveSession(e){
     state.currentDayIndex = newDayIndex;
     lastSaveAt = Date.now();
     await syncToServer();
+    avisarSiSemanaCompletada();
     clearTrainDraft();
     clearSessionOverride();
 
@@ -4077,6 +4248,8 @@ document.addEventListener("visibilitychange", ()=>{
     }
   }
   renderApp();
+  // Mantiene registrado (y actualizado) el service worker de los avisos.
+  if(currentUser && "serviceWorker" in navigator && navigator.serviceWorker.controller) registrarServiceWorker();
 })();
 
 })();

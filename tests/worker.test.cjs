@@ -606,3 +606,157 @@ test("páginas: el código va en archivos aparte y hay política de seguridad de
     assert.ok(fs.existsSync(path.join(__dirname, "..", codigo)));
   }
 });
+
+// ---------------------------------------------------------------------
+// Recordatorios de entreno (notificaciones push)
+// ---------------------------------------------------------------------
+
+// Un "móvil" de prueba: sus claves y una suscripción como la que da el navegador.
+async function movilFalso(endpoint = "https://fcm.googleapis.com/fcm/send/abc123") {
+  const par = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const pub = new Uint8Array(await crypto.subtle.exportKey("raw", par.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  return { par, auth, sub: { endpoint, keys: { p256dh: w.b64uEncode(pub), auth: w.b64uEncode(auth) } } };
+}
+
+// Descifra un aviso como lo haría el navegador (RFC 8291).
+async function descifrar(movil, cuerpo) {
+  const enc = new TextEncoder();
+  const salt = cuerpo.slice(0, 16);
+  const idlen = cuerpo[20];
+  const asPublic = cuerpo.slice(21, 21 + idlen);
+  const cifrado = cuerpo.slice(21 + idlen);
+  const uaPublic = w.b64uDecode(movil.sub.keys.p256dh);
+  const asKey = await crypto.subtle.importKey("raw", asPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: asKey }, movil.par.privateKey, 256));
+  const hkdf = async (sal, ikm, info, bits) => new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: sal, info },
+    await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), bits));
+  const info = new Uint8Array([...enc.encode("WebPush: info\0"), ...uaPublic, ...asPublic]);
+  const ikm = await hkdf(movil.auth, ecdh, info, 256);
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 128);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 96);
+  const clave = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["decrypt"]);
+  const claro = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, clave, cifrado));
+  assert.equal(claro[claro.length - 1], 2, "falta el delimitador de último bloque");
+  return JSON.parse(new TextDecoder().decode(claro.slice(0, -1)));
+}
+
+function capturarFetch(estado = 201) {
+  const enviados = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { enviados.push({ url: String(url), init }); return new Response("", { status: typeof estado === "function" ? estado(String(url)) : estado }); };
+  return { enviados, restaurar: () => { globalThis.fetch = original; } };
+}
+
+test("recordatorios: todos los mensajes llevan emoji, ninguno lleva kilos y no se repite el último", () => {
+  const emoji = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}➕⏰]/u;
+  for (const lista of Object.values(w.MENSAJES_RECORDATORIO)) {
+    for (const [t, c] of lista) {
+      assert.ok(emoji.test(t + c), t);
+      assert.equal((t + c).includes("kg"), false);
+    }
+  }
+  let ultimo = null;
+  for (let n = 0; n < 50; n++) {
+    const [i, titulo, cuerpo] = w.elegirMensaje("entreno", "Ana", "Pierna", ultimo);
+    assert.notEqual(i, ultimo);
+    assert.equal((titulo + cuerpo).includes("{"), false);
+    ultimo = i;
+  }
+  for (let n = 0; n < 30; n++) {
+    const [, titulo, cuerpo] = w.elegirMensaje("entreno", "Ana", null, null);
+    assert.equal((titulo + cuerpo).includes("{dia}"), false);
+  }
+  assert.equal(w.nombreParaAviso("ana.lopez"), "Ana");
+});
+
+test("recordatorios: el aviso cifrado lo descifra el móvil y la firma VAPID es válida", async () => {
+  const env = entorno();
+  const movil = await movilFalso();
+  const cuerpo = await w.cifrarPush(movil.sub, JSON.stringify({ title: "Hoy toca Pierna 🏋️", body: "¡Vamos!" }));
+  assert.deepEqual(await descifrar(movil, cuerpo), { title: "Hoy toca Pierna 🏋️", body: "¡Vamos!" });
+
+  const vapid = await w.vapidKeys(env);
+  assert.equal(w.b64uDecode(vapid.publicKey).length, 65);
+  assert.equal((await w.vapidKeys(env)).publicKey, vapid.publicKey, "las claves se generan una vez y se guardan");
+  const jwt = await w.vapidJwt("https://fcm.googleapis.com", vapid.privateKey);
+  const [h, p, f] = jwt.split(".");
+  const pub = await crypto.subtle.importKey("raw", w.b64uDecode(vapid.publicKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, w.b64uDecode(f), new TextEncoder().encode(h + "." + p)));
+  assert.equal(JSON.parse(new TextDecoder().decode(w.b64uDecode(p))).aud, "https://fcm.googleapis.com");
+});
+
+test("recordatorios: hay que tener sesión y solo se aceptan servicios de push reales", async () => {
+  const env = entorno();
+  await crearUsuario(env, "ana");
+  const t = (await entrar(env, "ana")).data.token;
+  assert.equal((await llamar(w, env, "/push")).status, 401);
+  const r = await llamar(w, env, "/push", { token: t });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.reminders.active, false);
+
+  const movil = await movilFalso();
+  const malo = { ...movil.sub, endpoint: "https://mi-servidor.test/robar" };
+  assert.equal((await llamar(w, env, "/push", { metodo: "POST", token: t, cuerpo: { subscription: malo } })).status, 400);
+  const ok = await llamar(w, env, "/push", { metodo: "POST", token: t, cuerpo: { subscription: movil.sub, reminders: { active: true, days: [1, 9, 3, 3], hour: 3 } } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.data.reminders, { active: true, days: [1, 3], hour: 18 });
+
+  await llamar(w, env, "/push/baja", { metodo: "POST", token: t, cuerpo: { endpoint: movil.sub.endpoint } });
+  assert.deepEqual(JSON.parse(await env.ADEANFIT_KV.get("pushsub:ana")).subs, []);
+});
+
+test("recordatorios: qué aviso toca según el día, la hora y la última sesión", () => {
+  // Jueves 3-12-2026, 18:00 en Madrid (17:00 UTC)
+  const ahora = w.madridAhora(new Date("2026-12-03T17:00:00Z"));
+  assert.deepEqual(ahora, { ymd: "2026-12-03", weekday: 4, hour: 18 });
+  const rec = { subs: [{}], reminders: { active: true, days: [1, 4], hour: 18 }, last: {}, sentYmd: null };
+  const datos = (ultima) => ({ activePlanId: "p", plans: [{ id: "p", days: [{ name: "Torso" }, { name: "Pierna" }] }],
+    state: { currentDayIndex: 1, sessions: ultima ? [{ date: ultima }] : [] } });
+
+  assert.deepEqual(w.avisoQueToca(rec, datos("2026-12-02T10:00:00Z"), ahora), { tipo: "entreno", dia: "Pierna" });
+  assert.equal(w.avisoQueToca(rec, datos("2026-12-03T08:00:00Z"), ahora), null, "ya entrenó hoy");
+  assert.deepEqual(w.avisoQueToca(rec, datos("2026-11-30T10:00:00Z"), ahora), { tipo: "vuelta", dia: "Pierna" }, "3 días sin entrenar");
+  assert.equal(w.avisoQueToca({ ...rec, reminders: { ...rec.reminders, hour: 9 } }, datos(null), ahora), null, "otra hora");
+  assert.equal(w.avisoQueToca({ ...rec, reminders: { ...rec.reminders, days: [2] } }, datos("2026-12-02T10:00:00Z"), ahora), null, "hoy no entrena");
+  assert.equal(w.avisoQueToca({ ...rec, sentYmd: "2026-12-03" }, datos(null), ahora), null, "ya avisado hoy");
+});
+
+test("recordatorios: la tarea de cada hora avisa una vez y quita los móviles dados de baja", async () => {
+  const env = entorno();
+  const vivo = await movilFalso("https://fcm.googleapis.com/fcm/send/vivo");
+  const muerto = await movilFalso("https://web.push.apple.com/muerto");
+  await env.ADEANFIT_KV.put("data:ana", JSON.stringify({ activePlanId: "p", plans: [{ id: "p", days: [{ name: "Torso" }] }], state: { currentDayIndex: 0, sessions: [] } }));
+  await env.ADEANFIT_KV.put("pushsub:ana", JSON.stringify({ subs: [vivo.sub, muerto.sub], reminders: { active: true, days: [4], hour: 18 } }));
+  const f = capturarFetch(url => url.includes("muerto") ? 410 : 201);
+  try {
+    await w.runRecordatoriosSweep(env, new Date("2026-12-03T17:00:00Z"));
+    assert.equal(f.enviados.length, 2);
+    const aviso = await descifrar(vivo, new Uint8Array(f.enviados[0].init.body));
+    assert.ok(aviso.body.includes("Torso") || aviso.title.includes("Torso") || !/\{dia\}/.test(aviso.body));
+    assert.ok(f.enviados[0].init.headers.Authorization.startsWith("vapid t="));
+    const rec = JSON.parse(await env.ADEANFIT_KV.get("pushsub:ana"));
+    assert.deepEqual(rec.subs.map(s => s.endpoint), [vivo.sub.endpoint]);
+    await w.runRecordatoriosSweep(env, new Date("2026-12-03T17:00:00Z"));
+    assert.equal(f.enviados.length, 2, "no repite el mismo día");
+  } finally { f.restaurar(); }
+});
+
+test("recordatorios: rutina nueva del entrenador avisa al cliente; la tarea solo manda emails a las 8 UTC", async () => {
+  const env = entorno();
+  await crearUsuario(env, "ana");
+  const movil = await movilFalso();
+  await env.ADEANFIT_KV.put("pushsub:ana", JSON.stringify({ subs: [movil.sub] }));
+  const f = capturarFetch();
+  try {
+    const r = await llamar(w, env, "/admin/save-plan", { metodo: "POST", admin: ADMIN, cuerpo: { username: "ana", plan: { name: "Nueva", days: [{ name: "Día 1", exercises: [{ name: "Press banca", sets: 3 }] }] } } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(f.enviados.length, 1);
+    const aviso = await descifrar(movil, new Uint8Array(f.enviados[0].init.body));
+    assert.ok(w.MENSAJES_RECORDATORIO.rutinaNueva.some(([t]) => t === aviso.title));
+
+    f.enviados.length = 0;
+    await w.worker.scheduled({ scheduledTime: Date.parse("2026-12-03T17:00:00Z") }, env, { waitUntil: p => p });
+    assert.equal(f.enviados.some(e => e.url.includes("resend")), false);
+  } finally { f.restaurar(); }
+});

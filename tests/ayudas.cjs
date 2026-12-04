@@ -5,7 +5,7 @@ const path = require("path");
 function cargarWorker() {
   let src = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
   src = src.replace("export default {", "const __worker = {");
-  src += "\nreturn { worker: __worker, buildDayReportEmailHtml, buildExerciseChartEmailHtml, buildProgressEmailHtml, computeExpectedMaxEmail, passwordProblem, safeEqual, crc32, zipStore, bytesToBase64, planClientExcel, buildClientExcel };";
+  src += "\nreturn { worker: __worker, buildDayReportEmailHtml, buildExerciseChartEmailHtml, buildProgressEmailHtml, computeExpectedMaxEmail, passwordProblem, safeEqual, crc32, zipStore, bytesToBase64, planClientExcel, buildClientExcel, elegirMensaje, MENSAJES_RECORDATORIO, avisoQueToca, madridAhora, cifrarPush, vapidKeys, vapidJwt, b64uDecode, b64uEncode, runRecordatoriosSweep, suscripcionValida, nombreParaAviso };";
   return new Function(src)();
 }
 

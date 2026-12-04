@@ -16,7 +16,7 @@
 <!-- Política de seguridad: el navegador solo ejecuta el código de app.js y solo
      habla con nuestro servidor. Si cambia la dirección de la app o del servidor,
      hay que actualizar esta línea (y ALLOWED_ORIGINS en worker.js). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src https://adeanfit-api.adeangomez873.workers.dev; manifest-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src https://adeanfit-api.adeangomez873.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'" />
 <title>ADEANEASYFIT — Tu entrenamiento</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
