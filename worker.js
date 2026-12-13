@@ -473,6 +473,32 @@ async function handleRequest(request, env) {
     }
 
     // ---------------------------------------------------------------
+    // ADMIN: emails de contacto  (GET /admin/contact-emails)
+    // Para pasar a cada cliente a la app nueva: su email de contacto y, si
+    // no lo ha dado, el de los informes de progreso (si lo tiene).
+    // ---------------------------------------------------------------
+    if (path === "/admin/contact-emails" && request.method === "GET") {
+      const denied = await checkAdmin(env, request);
+      if (denied) return denied;
+      const rows = [];
+      let cursor;
+      do {
+        const page = await env.ADEANFIT_KV.list({ prefix: "user:", cursor });
+        for (const k of page.keys) {
+          const username = k.name.slice("user:".length);
+          const raw = await env.ADEANFIT_KV.get("data:" + username);
+          const profile = raw ? (JSON.parse(raw).profile || {}) : {};
+          const contact = profile.contactEmail && isValidEmail(profile.contactEmail.email) ? profile.contactEmail : null;
+          const progress = profile.progressEmail && isValidEmail(profile.progressEmail.email) ? profile.progressEmail.email : null;
+          rows.push({ username, email: contact ? contact.email : null, savedAt: contact ? contact.savedAt : null, progressEmail: progress });
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      rows.sort((a, b) => a.username.localeCompare(b.username));
+      return json({ users: rows });
+    }
+
+    // ---------------------------------------------------------------
     // ADMIN: suspender usuario  (POST /admin/suspend-user)
     // Header: X-Admin-Key   Body: { "username": "..." }
     // Mantiene todos sus datos, pero le corta el acceso (login y sesiones activas).
@@ -971,6 +997,13 @@ async function handleRequest(request, env) {
       if (body.profile && body.profile.avatarBase64 != null && body.profile.avatarBase64 !== ""
           && !(typeof body.profile.avatarBase64 === "string" && AVATAR_RE.test(body.profile.avatarBase64))) {
         return err("La foto de perfil no tiene un formato válido. Prueba con otra imagen.", 400);
+      }
+      // Email de contacto para pasar al cliente a la app nueva (Coachea).
+      if (body.profile && body.profile.contactEmail != null) {
+        const ce = body.profile.contactEmail;
+        const ceEmail = ce && typeof ce === "object" && typeof ce.email === "string" ? ce.email.trim().toLowerCase() : "";
+        if (!isValidEmail(ceEmail)) return err("Indica un email válido.");
+        body.profile.contactEmail = { email: ceEmail, savedAt: typeof ce.savedAt === "string" ? ce.savedAt.slice(0, 40) : new Date().toISOString() };
       }
 
       const currentRaw = await env.ADEANFIT_KV.get("data:" + username);

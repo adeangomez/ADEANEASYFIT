@@ -241,6 +241,7 @@ let weightChartRange = "absolute"; // "month" | "quarter" | "semester" | "year" 
 let userProfile = null; // { weightKg, heightCm, timeTraining, updatedAt }
 let weightReminderDismissed = false;
 let topSetReminderDismissed = false;
+let contactEmailDismissed = false;
 
 // Lleva la cuenta del "_rev" (nº de versión) de los datos que sabemos que
 // hay en el servidor. El servidor sube este número en cada guardado y lo
@@ -941,6 +942,7 @@ function showAccountModal(){
         ${locked ? `${ICON_LOCK_INLINE} Podrás actualizar el peso en ${daysUntilWeightUpdate()} día${daysUntilWeightUpdate()===1?'':'s'}` : "Introducir peso en ayunas"}
       </button>
       <button class="btn-secondary" id="changePassBtn">Cambiar contraseña</button>
+      <button class="btn-secondary" id="contactEmailBtn">✉️ Email para la app nueva</button>
       <button class="btn-secondary" data-legal-open="privacidad">Política de Privacidad y Cookies</button>
       <button class="btn-secondary" data-legal-open="aviso">Aviso Legal</button>
       <button class="btn-secondary" data-legal-open="condiciones">Condiciones de Uso</button>
@@ -959,13 +961,17 @@ function showAccountModal(){
     closeModal(overlay);
     await apiLogout();
     clearLocalSession();
-    currentUser = null; authToken = null; state = null; plans = []; activePlanId = null; userProfile = null; pendingConsents = null; weightReminderDismissed = false; topSetReminderDismissed = false;
+    currentUser = null; authToken = null; state = null; plans = []; activePlanId = null; userProfile = null; pendingConsents = null; weightReminderDismissed = false; topSetReminderDismissed = false; contactEmailDismissed = false;
     activeTab = "train";
     renderApp();
   });
   document.getElementById("changePassBtn").addEventListener("click", ()=>{
     closeModal(overlay);
     showChangePasswordModal();
+  });
+  document.getElementById("contactEmailBtn").addEventListener("click", ()=>{
+    closeModal(overlay);
+    showEmailContactoModal();
   });
   if(!locked){
     document.getElementById("updateWeightBtn").addEventListener("click", ()=>{
@@ -974,6 +980,62 @@ function showAccountModal(){
     });
   }
   wireAvatarControls(overlay);
+}
+
+// -------------------- EMAIL DE CONTACTO (paso a la app nueva) --------------------
+// Guarda en el perfil el email con el que el cliente entrará en la app nueva.
+async function guardarEmailContacto(valor, btn, msg){
+  const email = String(valor || "").trim().toLowerCase();
+  if(!/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(email) || email.length > 254){
+    msg.textContent = "Ese email no parece válido. Revísalo, por favor.";
+    msg.style.color = "var(--down)";
+    return false;
+  }
+  const anterior = userProfile.contactEmail;
+  userProfile.contactEmail = { email, savedAt: new Date().toISOString() };
+  btn.disabled = true;
+  try{
+    await apiSaveData();
+    return true;
+  }catch(e){
+    userProfile.contactEmail = anterior;
+    msg.textContent = "No se pudo guardar: " + e.message;
+    msg.style.color = "var(--down)";
+    return false;
+  }finally{
+    btn.disabled = false;
+  }
+}
+
+function showEmailContactoModal(){
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  const actual = (userProfile && userProfile.contactEmail && userProfile.contactEmail.email) || (userProfile && userProfile.progressEmail && userProfile.progressEmail.email) || "";
+  overlay.innerHTML = `
+    <div class="modal-sheet">
+      <h3>Email para la app nueva</h3>
+      <div class="modal-sub">Lo usaremos solo para darte acceso a la app nueva y avisarte del cambio.</div>
+      <div class="field-group">
+        <label for="ceInput">Tu email</label>
+        <input type="email" id="ceInput" autocomplete="email" value="${escHtml(actual)}">
+      </div>
+      <div id="ceMsg" class="hint" style="text-align:left;margin-bottom:10px;"></div>
+      <button type="button" class="btn-primary" id="ceSave">Guardar</button>
+      <button type="button" class="btn-secondary" id="ceCancel">Cerrar</button>
+    </div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener("click", (e)=>{ if(e.target === overlay) closeModal(overlay); });
+  overlay.querySelector("#ceCancel").addEventListener("click", ()=> closeModal(overlay));
+  overlay.querySelector("#ceSave").addEventListener("click", async ()=>{
+    const msg = overlay.querySelector("#ceMsg");
+    const ok = await guardarEmailContacto(overlay.querySelector("#ceInput").value, overlay.querySelector("#ceSave"), msg);
+    if(ok){
+      msg.textContent = "Guardado ✅";
+      msg.style.color = "var(--steel)";
+      contactEmailDismissed = true;
+      document.getElementById("contactEmailCard")?.remove();
+    }
+  });
 }
 
 // -------------------- FOTO DE PERFIL --------------------
@@ -1312,7 +1374,7 @@ function wireConsentEvents(){
   document.getElementById("consentDecline").addEventListener("click", async ()=>{
     await apiLogout();
     clearLocalSession();
-    currentUser = null; authToken = null; state = null; plans = []; activePlanId = null; userProfile = null; pendingConsents = null; weightReminderDismissed = false; topSetReminderDismissed = false;
+    currentUser = null; authToken = null; state = null; plans = []; activePlanId = null; userProfile = null; pendingConsents = null; weightReminderDismissed = false; topSetReminderDismissed = false; contactEmailDismissed = false;
     activeTab = "train";
     renderApp();
   });
@@ -1699,6 +1761,19 @@ function renderTrain(){
   const trainExercises = getTrainExercises(day);
   const main = document.getElementById("main");
   let html = "";
+  if(!contactEmailDismissed && userProfile && !(userProfile.contactEmail && userProfile.contactEmail.email)){
+    const sugerido = (userProfile.progressEmail && userProfile.progressEmail.email) || "";
+    html += `<div class="reminder-card" id="contactEmailCard" style="flex-wrap:wrap;">
+      <div class="reminder-text" style="padding-right:18px;flex-basis:100%;">
+        <b>Pronto estrenamos app nueva 📱</b><br>Déjanos tu email para pasarte allí tus rutinas y tus entrenos. Solo lo usaremos para darte acceso a la app nueva y avisarte del cambio.
+      </div>
+      <label for="contactEmailInput" class="sr-only" style="position:absolute;left:-9999px;">Tu email</label>
+      <input type="email" id="contactEmailInput" autocomplete="email" placeholder="tu-email@ejemplo.com" value="${escHtml(sugerido)}" style="flex:1;min-width:0;min-height:44px;background:var(--card-2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px 12px;font-size:15px;margin-top:10px;">
+      <button type="button" class="reminder-action" id="contactEmailSave" style="margin-top:10px;min-height:44px;">Guardar</button>
+      <div id="contactEmailMsg" class="hint" style="flex-basis:100%;text-align:left;margin-top:6px;"></div>
+      <button type="button" class="reminder-close" id="contactEmailClose" aria-label="Recordármelo más tarde">✕</button>
+    </div>`;
+  }
   if(!topSetReminderDismissed && trainExercises.some(e => e.topSet && e.topSet <= e.sets)){
     html += `<div class="reminder-card" id="topSetReminderCard">
       <div class="reminder-text" style="padding-right:18px;">
@@ -1790,6 +1865,22 @@ function renderTrain(){
   if(topSetClose) topSetClose.addEventListener("click", ()=>{
     topSetReminderDismissed = true;
     document.getElementById("topSetReminderCard")?.remove();
+  });
+  const contactClose = document.getElementById("contactEmailClose");
+  if(contactClose) contactClose.addEventListener("click", ()=>{
+    contactEmailDismissed = true;
+    document.getElementById("contactEmailCard")?.remove();
+  });
+  const contactSave = document.getElementById("contactEmailSave");
+  if(contactSave) contactSave.addEventListener("click", async ()=>{
+    const input = document.getElementById("contactEmailInput");
+    const msg = document.getElementById("contactEmailMsg");
+    const ok = await guardarEmailContacto(input.value, contactSave, msg);
+    if(ok){
+      const card = document.getElementById("contactEmailCard");
+      if(card) card.innerHTML = `<div class="reminder-text"><b>¡Gracias! ✅</b><br>Te avisaremos a ${escHtml(userProfile.contactEmail.email)} cuando la app nueva esté lista.</div>`;
+      setTimeout(()=> document.getElementById("contactEmailCard")?.remove(), 4000);
+    }
   });
   const reminderClose = document.getElementById("weightReminderClose");
   if(reminderClose) reminderClose.addEventListener("click", ()=>{
@@ -4073,7 +4164,7 @@ document.addEventListener("visibilitychange", ()=>{
       // token caducado o inválido: volver a pedir login
       console.warn("Sesión no válida, pidiendo login de nuevo.", e.message);
       clearLocalSession();
-      authToken = null; currentUser = null; state = null; plans = []; activePlanId = null; userProfile = null; weightReminderDismissed = false; topSetReminderDismissed = false;
+      authToken = null; currentUser = null; state = null; plans = []; activePlanId = null; userProfile = null; weightReminderDismissed = false; topSetReminderDismissed = false; contactEmailDismissed = false;
     }
   }
   renderApp();
