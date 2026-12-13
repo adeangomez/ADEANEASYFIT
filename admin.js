@@ -1731,3 +1731,41 @@ $("btnLoadSuggestions").addEventListener("click", () => { persistIfNeeded(); loa
 
 // cargar lista al abrir si ya hay clave guardada
 if($("adminKey") && $("adminKey").value){ loadUsers(); loadSuggestions(); }
+
+// -------------------- EMAILS PARA LA APP NUEVA --------------------
+let contactEmailsCsv = "";
+$("btnContactEmails").addEventListener("click", async () => {
+  persistIfNeeded();
+  const msg = $("contactEmailsMsg");
+  const tableEl = $("contactEmailsTable");
+  tableEl.textContent = "Cargando…";
+  try{
+    const res = await apiCall("/admin/contact-emails");
+    const users = res.users || [];
+    const con = users.filter(u => u.email).length;
+    $("contactEmailsSummary").textContent = `${con} de ${users.length} clientes han dejado su email. Faltan ${users.length - con}.`;
+    const filas = users.map(u => `<tr>
+      <td style="padding:6px 8px;">${esc(u.username)}</td>
+      <td style="padding:6px 8px;">${u.email ? esc(u.email) : '<span style="color:var(--down);">Falta</span>'}</td>
+      <td style="padding:6px 8px;color:var(--text-faint);">${!u.email && u.progressEmail ? "Informes: " + esc(u.progressEmail) : ""}</td>
+    </tr>`).join("");
+    tableEl.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr><th style="text-align:left;padding:6px 8px;">Usuario</th><th style="text-align:left;padding:6px 8px;">Email</th><th style="text-align:left;padding:6px 8px;">Pista</th></tr></thead>
+      <tbody>${filas}</tbody></table>`;
+    contactEmailsCsv = "usuario,email\n" + users.map(u => `${u.username},${u.email || ""}`).join("\n");
+    $("btnCopyContactEmails").style.display = "";
+    showMsg(msg, "", true);
+  }catch(e){
+    tableEl.textContent = "";
+    showMsg(msg, e.message, false);
+  }
+});
+$("btnCopyContactEmails").addEventListener("click", async () => {
+  try{
+    await navigator.clipboard.writeText(contactEmailsCsv);
+    showMsg($("contactEmailsMsg"), "Lista copiada. Pégala en un Excel o en un email.", true);
+  }catch(e){
+    showMsg($("contactEmailsMsg"), "No se pudo copiar automáticamente.", false);
+  }
+});
+

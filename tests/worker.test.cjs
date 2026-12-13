@@ -606,3 +606,20 @@ test("páginas: el código va en archivos aparte y hay política de seguridad de
     assert.ok(fs.existsSync(path.join(__dirname, "..", codigo)));
   }
 });
+
+test("email de contacto: se valida al guardar y el administrador ve quién falta", async () => {
+  const env = entorno();
+  await crearUsuario(env, "ana");
+  await crearUsuario(env, "pablo");
+  const ana = (await entrar(env, "ana")).data.token;
+  const malo = await llamar(w, env, "/data", { metodo: "PUT", token: ana, cuerpo: { plans: [], profile: { contactEmail: { email: "no-es-email" } }, _rev: 0 } });
+  assert.equal(malo.status, 400);
+  const ok = await llamar(w, env, "/data", { metodo: "PUT", token: ana, cuerpo: { plans: [], profile: { contactEmail: { email: " Ana@Ejemplo.com ", savedAt: "2026-12-13T10:00:00Z" } }, _rev: 0 } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(JSON.parse(await env.ADEANFIT_KV.get("data:ana")).profile.contactEmail.email, "ana@ejemplo.com");
+
+  assert.equal((await llamar(w, env, "/admin/contact-emails")).status, 401);
+  const r = await llamar(w, env, "/admin/contact-emails", { admin: ADMIN });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.users.map(u => [u.username, u.email]), [["ana", "ana@ejemplo.com"], ["pablo", null]]);
+});
